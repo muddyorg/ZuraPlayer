@@ -618,6 +618,122 @@ void MpvPlayer::setRotation(int degrees) {
     m_api->set_property(m_mpv, "video-rotate", MPV_FORMAT_INT64, &value);
 }
 
+void MpvPlayer::stepFrame() {
+    if (!m_mpv) return;
+    const char* args[] = {"frame-step", nullptr};
+    m_api->command(m_mpv, args);
+}
+
+void MpvPlayer::setDeinterlace(bool enabled) {
+    if (!m_mpv) return;
+    int flag = enabled ? 1 : 0;
+    m_api->set_property(m_mpv, "deinterlace", MPV_FORMAT_FLAG, &flag);
+}
+
+void MpvPlayer::setVideoFlip(bool horizontal, bool vertical) {
+    m_flipH = horizontal;
+    m_flipV = vertical;
+    applyVideoFilters();
+}
+
+void MpvPlayer::setVideoFilter(VideoFilter filter, bool enabled) {
+    if (filter == VideoFilter::Sharpen) {
+        m_sharpen = enabled;
+    } else {
+        m_denoise = enabled;
+    }
+    applyVideoFilters();
+}
+
+// mpv keeps a single video filter chain, so keep every toggle in one list and
+// replace the chain whenever something changes.
+void MpvPlayer::applyVideoFilters() {
+    if (!m_mpv) return;
+
+    std::string chain;
+    auto append = [&chain](const char* name) {
+        if (!chain.empty()) chain += ',';
+        chain += name;
+    };
+    if (m_flipH) append("hflip");
+    if (m_flipV) append("vflip");
+    if (m_sharpen) append("unsharp");
+    if (m_denoise) append("hqdn3d");
+
+    m_api->set_property_string(m_mpv, "vf", chain.c_str());
+}
+
+void MpvPlayer::setVideoEqualizer(int brightness, int contrast, int saturation,
+                                  int gamma) {
+    if (!m_mpv) return;
+
+    const int64_t values[] = {brightness, contrast, saturation, gamma};
+    const char* const names[] = {"brightness", "contrast", "saturation", "gamma"};
+    for (int i = 0; i < 4; ++i) {
+        int64_t value = std::clamp<int64_t>(values[i], -100, 100);
+        m_api->set_property(m_mpv, names[i], MPV_FORMAT_INT64, &value);
+    }
+}
+
+void MpvPlayer::setAudioChannelMode(AudioChannelMode mode) {
+    if (!m_mpv) return;
+
+    switch (mode) {
+        case AudioChannelMode::LeftOnly:
+            m_api->set_property_string(m_mpv, "af", "pan=stereo|c0=FL|c1=FL");
+            break;
+        case AudioChannelMode::RightOnly:
+            m_api->set_property_string(m_mpv, "af", "pan=stereo|c0=FR|c1=FR");
+            break;
+        case AudioChannelMode::Stereo:
+        default:
+            m_api->set_property_string(m_mpv, "af", "");
+            break;
+    }
+}
+
+MediaInfo MpvPlayer::mediaInfo() const {
+    MediaInfo info;
+    if (!m_mpv) return info;
+
+    int64_t integer = 0;
+    if (m_api->get_property(m_mpv, "width", MPV_FORMAT_INT64, &integer) >= 0) {
+        info.width = int(integer);
+    }
+    if (m_api->get_property(m_mpv, "height", MPV_FORMAT_INT64, &integer) >= 0) {
+        info.height = int(integer);
+    }
+    double number = 0.0;
+    if (m_api->get_property(m_mpv, "container-fps", MPV_FORMAT_DOUBLE, &number) >= 0) {
+        info.fps = number;
+    }
+    info.duration = m_snap.duration;
+
+    auto readString = [&](const char* name, std::wstring& out) {
+        char* text = nullptr;
+        if (m_api->get_property(m_mpv, name, MPV_FORMAT_STRING, &text) >= 0 && text) {
+            out = fromUtf8(text);
+            m_api->free_memory(text);
+        }
+    };
+    readString("video-codec", info.videoCodec);
+    readString("audio-codec-name", info.audioCodec);
+    readString("file-format", info.container);
+
+    if (m_api->get_property(m_mpv, "file-size", MPV_FORMAT_INT64, &integer) >= 0) {
+        info.fileSize = integer;
+    }
+
+    if (info.duration > 0.5 && info.fileSize > 0) {
+        info.bitrateKbps = double(info.fileSize) * 8.0 / info.duration / 1000.0;
+    }
+    return info;
+}
+
+std::wstring MpvPlayer::backendName() const {
+    return L"libmpv · D3D11 零拷贝 · d3d11va";
+}
+
 void MpvPlayer::setOutputFormat(int dxgiFormat) {    const DXGI_FORMAT format = DXGI_FORMAT(dxgiFormat);
     if (format == m_textureFormat) return;
 

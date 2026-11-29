@@ -101,6 +101,18 @@ void Config::load() {
             continue;
         }
 
+        if (line.rfind("favorite|", 0) == 0) {
+            const std::wstring path = fromUtf8(line.substr(9));
+            if (!path.empty()) favorites.push_back(path);
+            continue;
+        }
+
+        if (line.rfind("recent|", 0) == 0) {
+            const std::wstring path = fromUtf8(line.substr(7));
+            if (!path.empty()) recent.push_back(path);
+            continue;
+        }
+
         const size_t eq = line.find('=');
         if (eq == std::string::npos) continue;
         const std::string key = line.substr(0, eq);
@@ -129,6 +141,12 @@ void Config::load() {
             playlistOpen = value != "0";
         } else if (key == "dock_width") {
             dockWidth = std::clamp(std::atoi(value.c_str()), 220, 560);
+        } else if (key == "show_controls") {
+            showControlBar = value != "0";
+        } else if (key == "show_title") {
+            showTitleBar = value != "0";
+        } else if (key == "accent") {
+            accent = std::clamp(std::atoi(value.c_str()), 0, 7);
         }
     }
 }
@@ -153,6 +171,9 @@ void Config::save() {
     output << "hdr=" << (hdrEnabled ? 1 : 0) << "\n";
     output << "playlist_open=" << (playlistOpen ? 1 : 0) << "\n";
     output << "dock_width=" << dockWidth << "\n";
+    output << "show_controls=" << (showControlBar ? 1 : 0) << "\n";
+    output << "show_title=" << (showTitleBar ? 1 : 0) << "\n";
+    output << "accent=" << accent << "\n";
 
     // Keep the store bounded.
     if (m_resume.size() > 300) {
@@ -168,6 +189,33 @@ void Config::save() {
     for (const auto& path : playlist) {
         output << "playlist|" << toUtf8(path) << "\n";
     }
+
+    for (const auto& path : favorites) {
+        output << "favorite|" << toUtf8(path) << "\n";
+    }
+    for (const auto& path : recent) {
+        output << "recent|" << toUtf8(path) << "\n";
+    }
+}
+
+void Config::resetDefaults() {
+    ensureLoaded();
+
+    subtitleFontSize = 44;
+    subtitleBackground = true;
+    subtitleBorder = true;
+    subtitleFont = L"Microsoft YaHei UI";
+    subtitleColor = 0xFFFFFF;
+    resumeEnabled = true;
+    hdrEnabled = false;
+    dockWidth = 320;
+    showControlBar = true;
+    showTitleBar = true;
+    accent = 0;
+
+    m_resume.clear();
+    favorites.clear();
+    recent.clear();
 }
 
 double Config::resumePosition(const std::wstring& path) const {

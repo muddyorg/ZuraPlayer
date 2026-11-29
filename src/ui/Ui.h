@@ -7,6 +7,7 @@
 
 #include <string>
 #include <map>
+#include <utility>
 #include <vector>
 
 using Microsoft::WRL::ComPtr;
@@ -68,10 +69,56 @@ enum class ContextAction {
     SubtitleDelayUp,
     SelectAudio,
     SelectSubtitle,
+
+    // Added for the PotPlayer-style menu.
+    CloseMedia,
+    RecentFile,
+    FavoriteFile,
+    AddFavorite,
+    ClearFavorites,
+    ClearRecent,
+    ToggleControlBar,
+    ToggleTitleBar,
+    TogglePlaylist,
+    ToggleMediaLibrary,
+    StepFrame,
+    SeekBackward,
+    SeekForward,
+    SeekStart,
+    SeekEnd,
+    SetSubtitleDelay,
+    SubtitleFontSize,
+    SubtitleFont,
+    SubtitleColor,
+    SubtitleBackground,
+    SubtitleBorder,
+    SetRotation,
+    FlipHorizontal,
+    FlipVertical,
+    Deinterlace,
+    Equalizer,
+    AudioChannel,
+    ToggleMute,
+    VolumeDelta,
+    SetVolume,
+    AudioDelay,
+    VideoFilterToggle,
+    AccentColor,
+    ResetLayout,
+    WindowPosition,
+    MonitorSelect,
+    FullscreenPlus,
+    ShowInfo,
+    ShowAbout,
+    OpenConfigFolder,
+    ResetSettings,
+    Language,
+    ToggleHdr,
 };
 
 struct ContextMenuItem {
     std::wstring label;
+    std::wstring shortcut;
     ContextAction action = ContextAction::None;
     bool enabled = true;
     bool separatorBefore = false;
@@ -155,9 +202,21 @@ struct UiState {
     float contextX = 0.0f;
     float contextY = 0.0f;
     std::vector<ContextMenuItem> contextItems;
-    int contextHover = -1;
-    int contextSubmenu = -1;
-    int contextSubHover = -1;
+    // Chain of highlighted item indices, one per open menu level. The deepest
+    // level is highlighted; when that item has children one more panel is drawn.
+    std::vector<int> contextPath;
+
+    // Chrome / theme.
+    bool showControlBar = true;
+    bool showTitleBar = true;
+    unsigned accent = 0x7C6CFF;
+    unsigned accentHi = 0xA89BFF;
+
+    // Modal info card ("属性" / "关于").
+    bool showInfo = false;
+    std::wstring infoTitle;
+    std::vector<std::pair<std::wstring, std::wstring>> infoRows;
+    std::wstring infoHint;
 
     bool showTooltip = false;
     std::wstring tooltipText;
@@ -227,9 +286,9 @@ public:
 
     [[nodiscard]] MenuAction menuHit(float x, float y) const;
     [[nodiscard]] bool menuContains(float x, float y) const;
-    [[nodiscard]] int contextIndexAt(float x, float y) const;
-    [[nodiscard]] int contextSubIndexAt(float x, float y) const;
-    [[nodiscard]] int contextSubmenuOwner() const { return m_contextSubOwner; }
+    [[nodiscard]] int contextLevelAt(float x, float y) const;
+    [[nodiscard]] int contextItemAt(int level, float x, float y) const;
+    [[nodiscard]] int contextLevelCount() const { return int(m_contextLevels.size()); }
     [[nodiscard]] bool contextContains(float x, float y) const;
     [[nodiscard]] bool dockSplitterAt(float x, float y) const;
     [[nodiscard]] bool playlistContains(float x, float y) const;
@@ -243,6 +302,7 @@ private:
     void drawLibrary(ID2D1DeviceContext* ctx, const UiState& s);
     void drawMenu(ID2D1DeviceContext* ctx, const UiState& s);
     void drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s);
+    void drawInfo(ID2D1DeviceContext* ctx, const UiState& s);
     void drawTooltip(ID2D1DeviceContext* ctx, const UiState& s);
     void drawToast(ID2D1DeviceContext* ctx, const UiState& s);
 
@@ -254,6 +314,7 @@ private:
     ComPtr<IDWriteTextFormat> m_fmtTitle;
     ComPtr<IDWriteTextFormat> m_fmtHint;
     ComPtr<IDWriteTextFormat> m_fmtHeader;
+    ComPtr<IDWriteTextFormat> m_fmtRight;
 
     // Cached layout in DIPs.
     D2D1_RECT_F m_bounds{};
@@ -331,11 +392,14 @@ private:
     D2D1_RECT_F m_menuReveal{};
     D2D1_RECT_F m_menuClearAll{};
 
-    D2D1_RECT_F m_contextRect{};
-    std::vector<D2D1_RECT_F> m_contextItemRects;
-    std::vector<ContextAction> m_contextActions;
+    struct ContextLevel {
+        D2D1_RECT_F rect{};
+        std::vector<D2D1_RECT_F> items;
+    };
+    std::vector<ContextLevel> m_contextLevels;
 
-    D2D1_RECT_F m_contextSubRect{};
-    std::vector<D2D1_RECT_F> m_contextSubItemRects;
-    int m_contextSubOwner = -1;
+    unsigned m_accent = 0x7C6CFF;
+    unsigned m_accentHi = 0xA89BFF;
+    bool m_controlBarVisible = true;
+    bool m_titleBarVisible = true;
 };

@@ -44,6 +44,30 @@ struct SubtitleStyle {
     unsigned color = 0xFFFFFF;  // RRGGBB
 };
 
+// Facts about the open file, for the "属性" panel.
+struct MediaInfo {
+    int width = 0;
+    int height = 0;
+    double fps = 0.0;
+    double duration = 0.0;
+    double bitrateKbps = 0.0;
+    long long fileSize = 0;
+    std::wstring videoCodec;
+    std::wstring audioCodec;
+    std::wstring container;
+};
+
+enum class AudioChannelMode {
+    Stereo,
+    LeftOnly,
+    RightOnly,
+};
+
+enum class VideoFilter {
+    Sharpen,
+    Denoise,
+};
+
 class IPlayer {
 public:
     virtual ~IPlayer() = default;
@@ -87,4 +111,32 @@ public:
     virtual void setAudioDelay(double seconds) { (void)seconds; }
     virtual void setAspectOverride(const std::wstring& spec) { (void)spec; }
     virtual void setRotation(int degrees) { (void)degrees; }
+
+    // Post-processing / picture controls. Backends without support keep the
+    // defaults (no-op) so the UI can stay backend-agnostic.
+    virtual void stepFrame() {}
+    virtual void setDeinterlace(bool enabled) { (void)enabled; }
+    virtual void setVideoFlip(bool horizontal, bool vertical) {
+        (void)horizontal;
+        (void)vertical;
+    }
+    virtual void setVideoEqualizer(int brightness, int contrast, int saturation,
+                                   int gamma) {
+        (void)brightness;
+        (void)contrast;
+        (void)saturation;
+        (void)gamma;
+    }
+    virtual void setAudioChannelMode(AudioChannelMode mode) { (void)mode; }
+    virtual void setVideoFilter(VideoFilter filter, bool enabled) {
+        (void)filter;
+        (void)enabled;
+    }
+
+    [[nodiscard]] virtual MediaInfo mediaInfo() const { return {}; }
+
+    // Human readable backend name for the "关于" panel.
+    [[nodiscard]] virtual std::wstring backendName() const {
+        return L"模拟后端（无解码）";
+    }
 };

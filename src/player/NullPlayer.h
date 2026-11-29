@@ -22,6 +22,9 @@ public:
     void setSpeed(double speed) override;
     void tick() override;
     PlayerSnapshot snapshot() const override;
+    std::wstring backendName() const override {
+        return L"NullPlayer（模拟时间轴，无解码）";
+    }
 
 private:
     PlayerSnapshot m_snap;

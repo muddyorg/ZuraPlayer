@@ -5,6 +5,7 @@
 
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "core/Config.h"
@@ -87,6 +88,38 @@ private:
     void buildContextMenu(float x, float y);
     void handleContextAction(ContextAction action);
     void executeContextItem(const ContextMenuItem& item);
+    const std::vector<ContextMenuItem>* contextListAt(int level) const;
+
+    // PotPlayer-style extras.
+    void addFavorite(const std::wstring& path);
+    void pushRecent(const std::wstring& path);
+    void openMediaInfo();
+    void openAbout();
+    void toggleControlBar();
+    void toggleTitleBar();
+    void setAccentIndex(int index);
+    void resetLayout();
+    void setWindowPosition(int preset);
+    void moveToMonitor(int index);
+    int currentMonitorIndex() const;
+    void toggleFullscreenPlus();
+    void stepFrame();
+    void setRotation(int degrees);
+    void toggleFlip(bool horizontal);
+    void toggleDeinterlace();
+    void adjustEqualizer(int property, int delta);
+    void resetEqualizer();
+    void setAudioChannelMode(int mode);
+    void toggleVideoFilter(int which);
+    void setSubtitleFontSize(int delta);
+    void setSubtitleDelaySeconds(double seconds);
+    void setAudioDelaySeconds(double seconds);
+    void adjustVolume(double delta);
+    void setVolumePercent(double percent);
+    void openConfigFolder();
+    void resetAllSettings();
+    void openRecentIndex(int index);
+    void openFavoriteIndex(int index);
     void tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const;
     void tooltipForTitle(TitleButton button, std::wstring& label,
                          std::wstring& shortcut) const;
@@ -126,6 +159,7 @@ private:
 
     enum class Drag { None, Timeline, Volume, Playlist, External, Dock, Window };
     Drag m_drag = Drag::None;
+    bool m_restoreOnDrag = false;
 
     float m_idle = 0.0f;
     float m_controlsAlpha = 1.0f;
@@ -175,9 +209,27 @@ private:
     float m_contextX = 0.0f;
     float m_contextY = 0.0f;
     std::vector<ContextMenuItem> m_contextItems;
-    int m_contextHover = -1;
-    int m_contextSubmenu = -1;
-    int m_contextSubHover = -1;
+    std::vector<int> m_contextPath;
+
+    bool m_showControlBar = true;
+    bool m_showTitleBar = true;
+    int m_accentIndex = 0;
+    bool m_plusFullscreen = false;
+    bool m_savedPlusControls = true;
+    bool m_savedPlusTitle = true;
+
+    bool m_infoOpen = false;
+    std::wstring m_infoTitle;
+    std::vector<std::pair<std::wstring, std::wstring>> m_infoRows;
+    std::wstring m_infoHint;
+
+    bool m_flipH = false;
+    bool m_flipV = false;
+    bool m_deinterlace = false;
+    bool m_sharpen = false;
+    bool m_denoise = false;
+    int m_audioChannels = 0;
+    int m_equalizer[4] = {0, 0, 0, 0};  // brightness, contrast, saturation, gamma
 
     bool m_loopPlaylist = false;
     bool m_shuffle = false;

@@ -15,6 +15,8 @@ class Config {
 public:
     void load();
     void save();
+    // Restores preference defaults (keeps the saved playlist).
+    void resetDefaults();
 
     [[nodiscard]] double resumePosition(const std::wstring& path) const;
     void setResumePosition(const std::wstring& path, double seconds);
@@ -30,9 +32,14 @@ public:
     bool hdrEnabled = false;
     bool playlistOpen = false;
     int dockWidth = 320;
+    bool showControlBar = true;
+    bool showTitleBar = true;
+    int accent = 0;
 
     std::vector<std::wstring> playlist;
     int playlistIndex = -1;
+    std::vector<std::wstring> favorites;
+    std::vector<std::wstring> recent;
 
     [[nodiscard]] const std::wstring& filePath() const { return m_path; }
     static std::wstring defaultDirectory();

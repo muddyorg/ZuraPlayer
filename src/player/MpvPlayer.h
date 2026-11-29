@@ -57,12 +57,23 @@ public:
     void setAspectOverride(const std::wstring& spec) override;
     void setRotation(int degrees) override;
 
+    void stepFrame() override;
+    void setDeinterlace(bool enabled) override;
+    void setVideoFlip(bool horizontal, bool vertical) override;
+    void setVideoEqualizer(int brightness, int contrast, int saturation,
+                           int gamma) override;
+    void setAudioChannelMode(AudioChannelMode mode) override;
+    void setVideoFilter(VideoFilter filter, bool enabled) override;
+    MediaInfo mediaInfo() const override;
+    std::wstring backendName() const override;
+
 private:
     MpvPlayer() = default;
     bool initialize(void* d3dDevice);
     void updateVideo();
     void updateVideoD3D11();
     void updateVideoSoftware();
+    void applyVideoFilters();
 
     struct Api;
     std::unique_ptr<Api> m_api;
@@ -86,6 +97,11 @@ private:
 
     std::vector<TrackInfo> m_audioTracks;
     std::vector<TrackInfo> m_subtitleTracks;
+
+    bool m_flipH = false;
+    bool m_flipV = false;
+    bool m_sharpen = false;
+    bool m_denoise = false;
 };
 
 #endif  // ZURA_WITH_MPV
