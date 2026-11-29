@@ -1,0 +1,92 @@
+# ---------------------------------------------------------------------------
+# Build outputs
+# ---------------------------------------------------------------------------
+build/
+out/
+dist/
+bin/
+obj/
+
+*.exe
+*.dll
+*.pdb
+*.ilk
+*.exp
+*.lib
+*.obj
+*.idb
+*.ipdb
+*.iobj
+*.tlog
+
+# ---------------------------------------------------------------------------
+# CMake / Visual Studio generated files
+# ---------------------------------------------------------------------------
+CMakeCache.txt
+CMakeFiles/
+CMakeUserPresets.json
+cmake_install.cmake
+CTestTestfile.cmake
+install_manifest.txt
+compile_commands.json
+
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+*.sln
+# Keep the hand-written root solution entry point:
+!ZuraPlayer.slnx
+
+# ---------------------------------------------------------------------------
+# IDE / editor
+# ---------------------------------------------------------------------------
+.vs/
+.vscode/
+.idea/
+.cache/
+compile_commands.json
+
+*.user
+*.suo
+*.VC.db
+*.VC.opendb
+*.sdf
+*.opensdf
+*.ipch
+*.log
+
+# ---------------------------------------------------------------------------
+# Third-party binaries (fetched with scripts/fetch-mpv.ps1)
+# ---------------------------------------------------------------------------
+third_party/mpv/include/
+third_party/mpv/bin/
+third_party/mpv/_download/
+
+# ---------------------------------------------------------------------------
+# OS junk
+# ---------------------------------------------------------------------------
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# ---------------------------------------------------------------------------
+# Local archives / dumps / test media
+# ---------------------------------------------------------------------------
+*.7z
+*.zip
+*.dmp
+*.tmp
+*.bak
+*.swp
+
+# Test videos (keep the repository source-only)
+*.mp4
+*.mkv
+*.avi
+*.mov
+*.webm
+*.flv
+*.ts
+*.m4v
+*.mpg
+*.wmv

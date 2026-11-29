@@ -1,0 +1,199 @@
+#pragma once
+
+#include <windows.h>
+#include <shellapi.h>
+
+#include <memory>
+#include <string>
+#include <vector>
+
+#include "core/Config.h"
+#include "core/Thumbnail.h"
+
+#include "gfx/Renderer.h"
+#include "player/IPlayer.h"
+#include "ui/LibraryWindow.h"
+#include "ui/Ui.h"
+
+class App {
+public:
+    bool init(HINSTANCE instance, int showCommand,
+              const std::vector<std::wstring>& initialFiles = {});
+    int run();
+    void shutdown();
+
+private:
+    static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+    LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
+
+    void onResize(UINT width, UINT height);
+    void onMouseMove(int x, int y);
+    void onLeftDown(int x, int y);
+    void onLeftUp(int x, int y);
+    void onWheel(int delta);
+    void onKeyDown(WPARAM key);
+    void onDrop(HDROP drop);
+
+    void updateFrame(float dt);
+    void renderFrame();
+    void openMedia(const std::wstring& path);
+    void loadMedia(const std::wstring& path);
+    void openSingleOrSeries(const std::wstring& path);
+    void openFiles(const std::vector<std::wstring>& files, int startIndex);
+    void insertIntoPlaylist(const std::vector<std::wstring>& files, int index);
+    void collectVideos(const std::wstring& folder, std::vector<std::wstring>& out) const;
+    void playIndex(int index);
+    void nextTrack();
+    void prevTrack();
+    void togglePlaylist();
+    void toggleSettings();
+    void toggleLibrary();
+    void openLibrary(const std::vector<std::wstring>& files);
+    void updateThumbnails();
+    void handleSettingsAction(SettingsAction action);
+    void openFileDialog();
+    void openFolderDialog();
+    void scanFolder(const std::wstring& folder);
+    void toggleFullscreen();
+    void toggleMaximize();
+    void seekTo(float ratio);
+
+    void saveResume();
+    void savePlaylist();
+    void restorePlaylist();
+    void applyPlayerSettings();
+
+    void cycleAudio();
+    void cycleSubtitle();
+    void toggleSubtitles();
+    void seekRelative(double delta);
+    void resumeOrPlay();
+    void stopPlayback();
+    void toggleMute();
+    void closeMedia();
+    void cycleSpeed(int direction);
+    void setSpeedIndex(int index);
+    void setAspect(int mode);
+    void cycleRotation();
+    void toggleAlwaysOnTop();
+    void loadSubtitleDialog();
+    void takeScreenshot();
+    std::wstring screenshotPath() const;
+    void adjustSubtitleDelay(double delta);
+    void adjustAudioDelay(double delta);
+    void resetDelays();
+    void showToast(const std::wstring& text);
+    std::wstring speedLabel() const;
+    void buildContextMenu(float x, float y);
+    void handleContextAction(ContextAction action);
+    void executeContextItem(const ContextMenuItem& item);
+    void tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const;
+    void tooltipForTitle(TitleButton button, std::wstring& label,
+                         std::wstring& shortcut) const;
+    void movePlaylistItem(int from, int to);
+    void removePlaylistItem(int index);
+    void revealInExplorer(int index);
+
+    bool isSelected(const std::wstring& path) const;
+    void clearSelection();
+    void selectOnly(int index);
+    void toggleSelection(int index);
+    void selectRange(int from, int to);
+    void selectAll();
+    void moveSelection(int delta);
+    void moveSelectionTo(int dropIndex);
+    void removeSelected();
+    static bool isSubtitleFile(const std::wstring& path);
+    static bool isVideoFile(const std::wstring& path);
+
+    D2D1_POINT_2F toDip(int x, int y) const;
+
+    HINSTANCE m_instance{};
+    HWND m_hwnd{};
+    Renderer m_renderer;
+    Ui m_ui;
+    LibraryWindow m_libraryWindow;
+    std::unique_ptr<IPlayer> m_player;
+
+    float m_dpi = 96.0f;
+    UiState m_state;
+    D2D1_POINT_2F m_mouseDip{};
+
+    bool m_running = true;
+    bool m_fullscreen = false;
+    RECT m_savedRect{};
+    LONG_PTR m_savedStyle = 0;
+
+    enum class Drag { None, Timeline, Volume, Playlist, External, Dock, Window };
+    Drag m_drag = Drag::None;
+
+    float m_idle = 0.0f;
+    float m_controlsAlpha = 1.0f;
+    float m_elapsed = 0.0f;
+    bool m_subtitlesVisible = true;
+
+    std::vector<std::wstring> m_playlist;
+    int m_playlistIndex = -1;
+    float m_playlistScroll = 0.0f;
+    float m_playlistAlpha = 0.0f;
+    float m_dockWidth = 0.0f;
+    float m_dockTarget = 320.0f;
+    float m_dockDragStartX = 0.0f;
+    float m_dockDragStartWidth = 320.0f;
+    POINT m_windowDragStart{};
+    RECT m_windowDragRect{};
+    bool m_playlistOpen = false;
+    bool m_endedHandled = false;
+    bool m_settingsOpen = false;
+    float m_settingsAlpha = 0.0f;
+    int m_dragRow = -1;
+    int m_dropRow = -1;
+    float m_dragStartY = 0.0f;
+    float m_dragStartX = 0.0f;
+    bool m_dragMoved = false;
+    std::wstring m_externalPath;
+    int m_externalIndex = -1;
+    std::vector<std::wstring> m_selection;
+    int m_selectionAnchor = -1;
+
+    Config m_config;
+    std::wstring m_currentPath;
+    double m_lastResumeSave = 0.0;
+
+    ThumbnailLoader m_thumbnails;
+    std::vector<std::wstring> m_library;
+    bool m_libraryOpen = false;
+    float m_libraryAlpha = 0.0f;
+    float m_libraryScroll = 0.0f;
+
+    bool m_menuOpen = false;
+    int m_menuIndex = -1;
+    float m_menuX = 0.0f;
+    float m_menuY = 0.0f;
+
+    bool m_contextOpen = false;
+    float m_contextX = 0.0f;
+    float m_contextY = 0.0f;
+    std::vector<ContextMenuItem> m_contextItems;
+    int m_contextHover = -1;
+    int m_contextSubmenu = -1;
+    int m_contextSubHover = -1;
+
+    bool m_loopPlaylist = false;
+    bool m_shuffle = false;
+    bool m_alwaysOnTop = false;
+    int m_aspect = 0;
+    int m_rotation = 0;
+
+    int m_tooltipKey = -1;
+    float m_tooltipTime = 0.0f;
+
+    double m_subtitleDelay = 0.0;
+    double m_audioDelay = 0.0;
+    std::wstring m_toastText;
+    float m_toastTimer = 0.0f;
+    float m_toastAlpha = 0.0f;
+
+    LARGE_INTEGER m_qpf{};
+    LARGE_INTEGER m_last{};
+};

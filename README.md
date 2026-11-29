@@ -1,0 +1,235 @@
+# ZuraPlayer
+
+一个对标 PotPlayer 的 Windows 本地视频播放器，目标只有两个：**不卡顿**、**好看**。
+
+技术栈刻意保持纯原生 C++，不引入 Qt、不引入任何 Web 运行时（无 HTML/CSS/JS/浏览器内核）。
+
+## 架构
+
+```
+┌──────────────── DirectComposition 合成树 ────────────────┐
+│                                                          │
+│  Visual[0]  视频层    ← 独立 composition swapchain        │
+│  Visual[1]  界面层    ← 独立 composition swapchain（预乘） │
+│                                                          │
+└──────────────── DWM 以显示器刷新率合帧 ────────────────────┘
+        视频按视频帧率更新 · UI 按动画帧更新 · 互不等待
+```
+
+视频与 UI 是**同级视觉节点**，由 DWM 合成，而不是父子窗口叠加。这样 UI 动画不会被视频帧率拖累，全屏切换也不会闪。
+
+| 层 | 实现 |
+|---|---|
+| 窗口 | 原生 Win32，无边框自绘标题栏，Per-Monitor V2 DPI |
+| GPU | 单一 D3D11 device |
+| 合成 | DirectComposition：两条 `CreateSwapChainForComposition` |
+| 2D | Direct2D 1.1 + DirectWrite |
+| 播放 | `IPlayer` 适配层；`MpvPlayer`（libmpv）与 `NullPlayer`（无依赖模拟） |
+| 视频 | **libmpv D3D11 render backend → 直接渲染进我们的 `ID3D11Texture2D`（零拷贝）**，`d3d11va` 硬解 |
+| 媒体库 | Windows Shell `IShellItemImageFactory` 后台线程生成缩略图，独立顶层窗口 |
+
+视频零拷贝链路：
+
+```
+mpv 解码(d3d11va) → MPV_RENDER_API_TYPE_D3D11 → ID3D11Texture2D
+  → D2D bitmap 包装 → 视频层 swapchain → DirectComposition → Present
+```
+
+## 目录
+
+```
+src/
+  main.cpp              入口（多文件/文件夹参数、--register/--unregister）
+  app/                  App：窗口、消息循环、交互、全屏、播放列表、媒体库、设置
+  gfx/                  Renderer：D3D11 + DComp 合成、视频纹理包装、HDR 检测
+  ui/                   Ui：自绘标题栏 / 控制栏 / 时间轴 / 播放列表 / 媒体库 / 设置 / 右键菜单
+  player/               IPlayer 接口、NullPlayer、MpvPlayer、工厂
+  core/                 VideoFrame、Config、FileAssoc、Thumbnail
+scripts/
+  vs.ps1                configure + 打开解决方案
+  fetch-mpv.ps1         下载 libmpv、头文件与 Vulkan 加载器
+installer/
+  ZuraPlayer.iss        Inno Setup 打包脚本
+third_party/mpv/        libmpv 落地位置（见其 README）
+```
+
+## 构建
+
+需要 Visual Studio 2026（含「使用 C++ 的桌面开发」工作负载）。
+
+```powershell
+# 一键：配置 + 打开 VS2026
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vs.ps1
+
+# 配置 + 编译 Debug 后打开
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vs.ps1 -Build
+```
+
+手动方式（CMake 需 4.x，VS2026 自带）：
+
+```powershell
+cmake -S . -B build -G "Visual Studio 18 2026" -A x64
+cmake --build build --config Debug
+```
+
+产物：`build/bin/Debug/ZuraPlayer.exe`
+
+### 解决方案文件
+
+CMake 的 VS18 生成器**直接产出 `.slnx`**：
+
+- `build/ZuraPlayer.slnx` —— CMake 自动生成
+- `ZuraPlayer.slnx`（仓库根）—— 指向生成项目的便捷入口，已用 MSBuild 验证可构建
+
+首次打开前必须先 configure 一次（`scripts/vs.ps1` 会自动做）。
+
+## 启用真实播放
+
+默认使用 `NullPlayer`（3:45 模拟时间轴），无需任何第三方二进制即可运行和调试 UI。
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-mpv.ps1
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vs.ps1 -Build
+```
+
+脚本会：
+
+1. 从 [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) 下载 `mpv-dev-x86_64-*.7z`
+2. 安装头文件到 `third_party/mpv/include/mpv/`、运行时到 `third_party/mpv/bin/`
+3. 补齐 `render_d3d11.h`（dev 包未附带时按构建 commit 拉取）
+4. 确保一个 **Vulkan 1.1+ 加载器**（`vulkan-1.dll`）可用，必要时随 DLL 一起放到产物目录
+
+CMake 检测到 `include/mpv/client.h` 后自动开启 `ZURA_WITH_MPV`。
+
+> **Vulkan 说明**：libmpv 的 Windows 构建静态依赖 `vulkan-1.dll`。部分机器 System32 里仍是 1.0.x 加载器，会导致 `LoadLibrary` 报 `vkGetPhysicalDeviceProperties2` 找不到。脚本会优先复用系统加载器，否则从已安装的 Chrome/Edge 中取一个 1.1+ 版本随应用分发；两者都没有时会提示到 <https://vulkan.lunarg.com/> 安装运行时。
+
+## 使用
+
+```powershell
+ZuraPlayer.exe "D:\videos\movie.mkv" "D:\videos\next.mkv"
+ZuraPlayer.exe "D:\videos"          # 打开文件夹 → 媒体库
+```
+
+也可以把文件/文件夹拖进窗口，或按 `O` 打开。
+
+> 打开单个文件时，会自动把同目录下**同系列**的文件加入播放列表：先去掉 `S01E02`、`第1集`、`[01]`、`1080p`、`x264` 等集数/分辨率/编码标记，再比较剩余名称；纯数字命名的文件按文件夹归组。结果用资源管理器式自然排序（`E02` 在 `E10` 前），拖入的文件作为当前项。
+>
+> 把文件/文件夹直接拖到右侧播放列表上会**追加**到末尾（按大小写不敏感去重，单个文件同样会展开同系列），当前播放不受影响；拖到视频画面则替换当前列表。
+
+| 输入 | 行为 |
+|---|---|
+| 拖入文件 / `O` | 打开并播放（支持多选/批量拖入） |
+| 拖入文件夹 / `Ctrl+O` | 递归收集视频进播放列表并播放第一个（默认不弹媒体库，按 `M` 打开封面墙） |
+| 拖入字幕 | 外挂字幕（`.srt` / `.ass` / `.ssa` / `.vtt` / `.sub`） |
+| `空格` | 播放 / 暂停（中止后重新打开当前项） |
+| `←` / `→` | 后退 / 前进 5 秒 |
+| `X` / `Backspace` | 中止播放，回到空状态 |
+| `PageUp` / `PageDown` | 上一集 / 下一集 |
+| `Ctrl+←` / `Ctrl+→` | 后退 / 前进 30 秒 |
+| `Home` / `End` | 跳到开头 / 结尾 |
+| `0`–`9` | 跳到 0%–90% |
+| `[` / `]` | 减速 / 加速（0.5x–2x） |
+| `\` | 恢复 1x 速度 |
+| `Ctrl+M` | 静音 |
+| `Ctrl+W` | 关闭当前文件 |
+| `Ctrl+Q` | 退出 |
+| `F11` | 全屏切换 |
+| `F2` | 截图（保存到 `图片\ZuraPlayer`） |
+| `Z` / `Shift+Z` | 字幕延迟 -0.1s / +0.1s |
+| `C` / `Shift+C` | 音轨延迟 -0.1s / +0.1s |
+| `↑` / `↓` / 滚轮 | 音量（播放列表/媒体库上滚轮为滚动） |
+| `F` / `Enter` | 全屏切换 |
+| `Esc` | 关闭菜单 / 媒体库 / 设置，或退出全屏 |
+| `A` | 切换下一条音轨 |
+| `S` | 切换下一条字幕轨 |
+| `V` | 显示 / 隐藏字幕 |
+| `N` / `P` | 下一条 / 上一条 |
+| `L` | 显示 / 隐藏右侧停靠的播放列表 |
+| `M` | 显示 / 隐藏独立媒体库窗口 |
+| `Ctrl+,` | 打开设置面板 |
+| `Delete` | 删除播放列表中的项 |
+| 拖动列表项 | 调整播放顺序 |
+| `Ctrl` + 点击列表项 | 多选（移开即拖出文件） |
+| `Shift` + 点击列表项 | 范围选择 |
+| `Ctrl+A` | 全选播放列表 |
+| `Ctrl+↑` / `Ctrl+↓` | 选中项上移 / 下移 |
+| `Delete` | 删除选中项（无选中时删当前/悬停项） |
+| 单击列表项 | 选中（不播放） |
+| 双击列表项 | 播放该项 |
+| 拖动列表项 | 调整播放顺序（多选时整组移动） |
+| `Ctrl` + 拖动列表项/卡片 | 把文件拖出到资源管理器或其他应用 |
+| 右键列表项 | 播放 / 上移 / 下移 / 移除选中 (N) / 全选 / 取消选择 / 在资源管理器中显示 / 清空播放列表 |
+| 右键画面 / 控制栏 | 播放暂停 / 中止 / 上下一集 / 打开 / 速度 / 音轨字幕 / 截图 / 重置延迟 / 全屏 / 设置 / 退出 |
+
+内嵌字幕和外挂字幕由 libmpv 直接混入视频纹理；`sub-auto=fuzzy` 会自动加载同名外挂字幕。
+
+## 设置
+
+`Ctrl+,` 或控制栏齿轮：
+
+- 字幕字号（− / +）、字体（循环切换）、颜色（循环切换）
+- 字幕背景 / 描边开关
+- 播放记忆开关
+- **HDR 输出（实验）**：仅在显示设备支持 HDR 时可开启
+- 文件关联（HKCU，无需管理员）
+
+设置保存在 `%LOCALAPPDATA%\ZuraPlayer\config.ini`；播放位置按文件记录，关闭时与播放中定期保存。
+
+播放列表也保存在同一个文件里：退出时写入，下次**无参数启动**时自动恢复；如果启动时传入了文件/文件夹，则以新内容为准。恢复时会跳过已经不存在的文件。
+
+命令行维护文件关联：
+
+```powershell
+ZuraPlayer.exe --register
+ZuraPlayer.exe --unregister
+```
+
+## 打包
+
+先构建 Release，然后用 Inno Setup 编译 `installer/ZuraPlayer.iss`，产物在 `dist/`。
+
+## 当前状态与限制
+
+**已完成**
+
+- 双 swapchain + DirectComposition 合成，UI 与视频独立刷新
+- 无边框自绘标题栏（拖动 / 双击最大化 / 最小化 / 关闭 / 边缘缩放），**拖动窗口不阻塞播放**
+- D2D 控制栏、hover 缓动、空闲自动隐藏
+- 控制栏传输按钮：上一集 / 后退 10s / 播放暂停 / 前进 10s / 下一集 / 中止
+- 按钮 tooltip 显示功能与对应快捷键
+- 多级右键菜单：打开 / 播放（循环、随机）/ 速度 / 画面（比例、旋转、置顶）/ 音轨 / 字幕（加载、延迟、轨道）/ 截图 / 媒体库 / 全屏 / 设置
+- 截图（F2，保存到 `图片\ZuraPlayer`）、字幕/音轨延迟调节、操作 toast 提示
+- 播放列表**右侧停靠**：挤压视频区域、可拖动分隔条调宽、开关与宽度持久化
+- **同系列自动入列**：打开/拖入单个文件时，自动收集同目录同系列（S01E01、S01E02…）并按名称自然排序
+- **拖放追加**：拖到右侧播放列表追加（去重），拖到视频区替换
+- 拖入文件夹默认只进播放列表，不自动弹出媒体库
+- 视频零拷贝（D3D11 render backend + `d3d11va`），控制栏显示当前解码器
+- 软件渲染后端作为回退
+- 音轨 / 字幕轨切换、外挂字幕、字幕字体/颜色/字号
+- 循环播放、随机播放、画面比例、旋转、窗口置顶、音轨/字幕按名称选择
+- 播放列表：拖拽排序、右键菜单、删除、自动连播
+- 播放列表批量操作：`Ctrl`/`Shift` 多选、`Ctrl+A` 全选、整组上移/下移、批量删除；单击选中、双击播放
+- 媒体库：**独立顶层窗口**封面墙，文件夹扫描 + 后台 Shell 缩略图 + 点击在主窗口播放 + 滚动；通过 `M` 或右键菜单打开
+- OLE 拖出：`Ctrl` + 拖动播放列表项/媒体库卡片，可拖到资源管理器或其他应用
+- 播放记忆、设置持久化、文件关联、安装脚本
+- **播放列表持久化**：退出时保存，下次无参数启动自动恢复（自动过滤已不存在的文件）
+- HDR 检测 + 实验性 10-bit / PQ 输出路径
+- Per-Monitor V2 DPI、全屏、拖放、文件对话框、命令行多文件/文件夹
+
+**已知限制**
+
+- **HDR 输出未在真实 HDR 显示器上验证**：代码已包含检测、`R10G10B10A2` 视频 swapchain 与 `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`，但本机为 SDR，设置为"不可用"；HDR 片源默认走 tone-mapping
+- 未实现自动更新（需要发布渠道）
+- 媒体库缩略图依赖系统 Shell 缩略图提供程序，部分格式可能没有缩略图
+- 字幕颜色/字体为预设循环，非任意取色
+- 标题栏为手动拖动，暂不支持 Aero Snap（拖到屏幕边缘吸附）；缩放边框仍走系统模态循环，缩放瞬间可能顿一下
+
+## 路线图
+
+- **M1** 合成骨架、D2D 控制栏、动画、DPI、全屏、播放器抽象 ✅
+- **M2** libmpv 视频接入、letterbox、运行时依赖处理 ✅
+- **M3** 零拷贝 GPU 视频层（D3D11 render backend）、`d3d11va` 硬解 ✅
+- **M4** 音轨/字幕切换、外挂字幕、播放列表与自动连播 ✅
+- **M5** 自绘标题栏、设置面板、播放记忆、文件夹扫描、文件关联、安装脚本 ✅
+- **M6** 媒体库封面墙、字幕字体/颜色、右键菜单、HDR 检测与实验输出 ✅
+- **M7** OLE 拖出 ✅、同系列自动入列 ✅、HDR 真机验证与调优、自动更新、主题
