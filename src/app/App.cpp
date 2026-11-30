@@ -45,9 +45,16 @@ constexpr AccentPair kAccents[] = {
 };
 constexpr int kAccentCount = int(sizeof(kAccents) / sizeof(kAccents[0]));
 
+const wchar_t* const kAccentNames[] = {L"紫罗兰", L"海蓝", L"琥珀", L"薄荷",
+                                       L"玫红"};
+
 std::wstring baseName(const std::wstring& path) {
     return std::filesystem::path(path).filename().wstring();
 }
+
+// A file watched past this fraction is treated as finished when the user
+// switches to another episode, so the list shows 100% and no resume point.
+constexpr double kFinishedRatio = 0.90;
 
 std::wstring formatSize(long long bytes) {
     if (bytes <= 0) return L"—";
@@ -71,6 +78,8 @@ std::wstring formatDuration(double seconds) {
     return buffer;
 }
 
+// Locate a monitor by its position in EnumDisplayMonitors order, so the
+// "屏幕 → 显示器" menu indices stay stable for one invocation.
 struct MonitorSearch {
     int target = 0;
     int index = 0;
@@ -95,6 +104,7 @@ BOOL CALLBACK findMonitorProc(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
     return TRUE;
 }
 
+// Inverse lookup: which index does the window's current monitor have?
 struct MonitorMatch {
     HMONITOR target = nullptr;
     int index = 0;
@@ -123,10 +133,19 @@ bool App::init(HINSTANCE instance, int showCommand,
 
     WNDCLASSEXW wc{};
     wc.cbSize = sizeof(wc);
+    // CS_DBLCLKS is required for WM_LBUTTONDBLCLK: title-bar maximize/restore
+    // and playlist "double-click to play" both depend on it.
     wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
     wc.lpfnWndProc = &App::WndProc;
     wc.hInstance = instance;
     wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    // 101 comes from assets/zuraplayer.rc.
+    wc.hIcon = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
+        GetSystemMetrics(SM_CYICON), LR_SHARED));
+    wc.hIconSm = static_cast<HICON>(LoadImageW(
+        instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
+        GetSystemMetrics(SM_CYSMICON), LR_SHARED));
     wc.hbrBackground = nullptr;
     wc.lpszClassName = kClassName;
     RegisterClassExW(&wc);
@@ -139,6 +158,14 @@ bool App::init(HINSTANCE instance, int showCommand,
                              CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
                              rect.bottom - rect.top, nullptr, nullptr, instance, this);
     if (!m_hwnd) return false;
+
+    // Keep the taskbar / Alt+Tab icon in sync with the embedded resource.
+    if (wc.hIcon) {
+        SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wc.hIcon));
+    }
+    if (wc.hIconSm) {
+        SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wc.hIconSm));
+    }
 
     {
         RECT windowRect{};
@@ -174,6 +201,7 @@ bool App::init(HINSTANCE instance, int showCommand,
     m_showControlBar = m_config.showControlBar;
     m_showTitleBar = m_config.showTitleBar;
     m_accentIndex = m_config.accent;
+    m_hwdecIndex = m_config.hardwareDecoding;
 
     if (initialFiles.empty()) {
         restorePlaylist();
@@ -191,6 +219,16 @@ bool App::init(HINSTANCE instance, int showCommand,
     });
 
     m_player = createPlayer(m_renderer.device());
+    m_player->setHardwareDecoding(HwDecMode(std::clamp(m_hwdecIndex, 0, 2)));
+    if (!m_config.audioDevice.empty()) {
+        m_player->setAudioDevice(m_config.audioDevice);
+        for (const auto& device : m_player->audioDevices()) {
+            if (device.selected) {
+                m_audioDeviceLabel = device.description;
+                break;
+            }
+        }
+    }
     applyPlayerSettings();
 
     if (m_config.hdrEnabled && m_renderer.hdrAvailable()) {
@@ -270,8 +308,10 @@ int App::run() {
 }
 
 void App::shutdown() {
+    if (!finalizeCurrentProgress()) {
+        saveResume();
+    }
     savePlaylist();
-    saveResume();
     m_libraryWindow.shutdown();
     m_player.reset();
     m_renderer.shutdown();
@@ -325,10 +365,23 @@ void App::updateFrame(float dt) {
             m_state.title = snap.title;
         }
 
+        // Cache per-file metadata for the playlist rows. When playback ends the
+        // position is the full duration, so the row keeps showing 100% even
+        // though the resume point is cleared below.
+        if (snap.duration > 0.0 && !m_currentPath.empty()) {
+            m_config.setFileDuration(m_currentPath, snap.duration);
+            m_config.setFileProgress(m_currentPath, snap.position);
+        }
+
         if (snap.state == PlayState::Ended) {
             if (!m_endedHandled) {
                 m_endedHandled = true;
                 if (!m_currentPath.empty()) {
+                    // Natural end = fully watched, even if the last tick did not
+                    // report exactly the duration.
+                    if (m_state.duration > 0.0) {
+                        m_config.setFileProgress(m_currentPath, m_state.duration);
+                    }
                     m_config.clearResume(m_currentPath);
                     m_config.save();
                 }
@@ -366,6 +419,26 @@ void App::updateFrame(float dt) {
     m_state.associationRegistered = m_config.associationRegistered;
     m_state.settingsHover =
         m_settingsOpen ? m_ui.settingsHit(m_mouseDip.x, m_mouseDip.y) : SettingsAction::None;
+
+    // Playback column of the settings card. Track labels follow the current
+    // selection; the audio device label is cached when the device changes.
+    m_state.decoderMode = m_hwdecIndex;
+    m_state.channelMode = m_audioChannels;
+    m_state.audioDeviceLabel = m_audioDeviceLabel;
+    m_state.audioTrackLabel.clear();
+    m_state.subtitleTrackLabel.clear();
+    if (m_player) {
+        for (const auto& track : m_player->audioTracks()) {
+            if (track.selected) m_state.audioTrackLabel = track.title;
+        }
+        for (const auto& track : m_player->subtitleTracks()) {
+            if (track.selected) m_state.subtitleTrackLabel = track.title;
+        }
+    }
+    if (m_state.audioTrackLabel.empty()) m_state.audioTrackLabel = L"无";
+    if (!m_subtitlesVisible) m_state.subtitleTrackLabel = L"关闭";
+    if (m_state.subtitleTrackLabel.empty()) m_state.subtitleTrackLabel = L"关闭";
+
     m_state.playlist.clear();
     m_state.playlist.reserve(m_playlist.size());
     for (const auto& path : m_playlist) {
@@ -377,6 +450,59 @@ void App::updateFrame(float dt) {
         m_state.playlistSelected.push_back(isSelected(path) ? 1 : 0);
     }
     m_state.playlistIndex = m_playlistIndex;
+
+    // Per-row duration / watched fraction. The active file uses live values so
+    // its percentage advances while playing; other rows come from Config.
+    m_state.playlistDurations.assign(m_playlist.size(), 0.0);
+    m_state.playlistProgress.assign(m_playlist.size(), -1.0f);
+    for (int i = 0; i < int(m_playlist.size()); ++i) {
+        const std::wstring& path = m_playlist[size_t(i)];
+        const bool current = i == m_playlistIndex;
+        const double duration = current && m_state.duration > 0.0
+                                    ? m_state.duration
+                                    : m_config.fileDuration(path);
+        const double progress = m_config.fileProgress(path);
+        const double stored =
+            progress > 0.0 ? progress : m_config.resumePosition(path);
+        const double watched = current ? m_state.position : stored;
+
+        m_state.playlistDurations[size_t(i)] = duration;
+        if (duration > 1.0) {
+            double ratio = std::clamp(watched / duration, 0.0, 1.0);
+            // Old sessions may only have a resume point near the end; treat it
+            // as finished instead of showing "99%".
+            if (!current && ratio >= kFinishedRatio) ratio = 1.0;
+            m_state.playlistProgress[size_t(i)] = float(ratio);
+        }
+    }
+
+    // Ask the background probe for durations of episodes that were never
+    // played. Keeping this off the UI thread means opening a long series in the
+    // dock does not stall the first frame.
+    if (m_playlistOpen) {
+        for (int i = 0; i < int(m_playlist.size()); ++i) {
+            if (m_state.playlistDurations[size_t(i)] > 0.5) continue;
+
+            const std::wstring& path = m_playlist[size_t(i)];
+            double probed = 0.0;
+            if (m_mediaProbe.take(path, probed)) {
+                if (probed > 0.5) {
+                    m_config.setFileDuration(path, probed);
+                    m_state.playlistDurations[size_t(i)] = probed;
+                    const double progress = m_config.fileProgress(path);
+                    const double stored =
+                        progress > 0.0 ? progress : m_config.resumePosition(path);
+                    const double watched =
+                        i == m_playlistIndex ? m_state.position : stored;
+                    double ratio = std::clamp(watched / probed, 0.0, 1.0);
+                    if (i != m_playlistIndex && ratio >= kFinishedRatio) ratio = 1.0;
+                    m_state.playlistProgress[size_t(i)] = float(ratio);
+                }
+            } else {
+                m_mediaProbe.request(path);
+            }
+        }
+    }
 
     const float targetDock = m_playlistOpen ? m_dockTarget : 0.0f;
     m_dockWidth += (targetDock - m_dockWidth) * (1.0f - std::exp(-22.0f * dt));
@@ -411,6 +537,9 @@ void App::updateFrame(float dt) {
     m_state.contextY = m_contextY;
     m_state.contextItems = m_contextItems;
 
+    // Hover chain: the panel under the cursor wins (topmost on overlap), its row
+    // becomes the new path tail; anything deeper is discarded. Leaving the
+    // whole menu clears the chain.
     if (m_contextOpen) {
         const int level = m_ui.contextLevelAt(m_mouseDip.x, m_mouseDip.y);
         const int index =
@@ -539,6 +668,9 @@ void App::onMouseMove(int x, int y) {
         POINT cursor{};
         GetCursorPos(&cursor);
 
+        // A click on the title bar of a maximized window must not restore it.
+        // Wait for the system drag threshold, then un-maximize with the grab
+        // point kept under the cursor and continue as a normal drag.
         if (m_restoreOnDrag) {
             const int thresholdX = std::max(4, GetSystemMetrics(SM_CXDRAG));
             const int thresholdY = std::max(4, GetSystemMetrics(SM_CYDRAG));
@@ -619,6 +751,8 @@ void App::onLeftDown(int x, int y) {
     m_idle = 0.0f;
     m_mouseDip = toDip(x, y);
 
+    // Context menu is modal: clicking a parent row opens its submenu, a leaf
+    // runs its action, and a click anywhere else just dismisses the menu.
     if (m_contextOpen) {
         const int level = m_ui.contextLevelAt(m_mouseDip.x, m_mouseDip.y);
         const int index =
@@ -935,7 +1069,9 @@ void App::resumeOrPlay() {
 void App::stopPlayback() {
     if (!m_player) return;
 
-    saveResume();
+    if (!finalizeCurrentProgress()) {
+        saveResume();
+    }
     m_player->stop();
     m_renderer.clearVideo();
 
@@ -1072,6 +1208,8 @@ void App::resetDelays() {
     showToast(L"字幕 / 音轨延迟已重置");
 }
 
+// Favorites and recent files are small, newest-first lists stored in Config.
+// Both de-duplicate case-insensitively and are capped so the ini stays small.
 void App::addFavorite(const std::wstring& path) {
     if (path.empty()) return;
 
@@ -1101,6 +1239,8 @@ void App::pushRecent(const std::wstring& path) {
     if (recent.size() > 20) recent.resize(20);
 }
 
+// Menu entries only store an index, so stale entries (file deleted) fail with
+// a toast instead of trying to open nothing.
 void App::openRecentIndex(int index) {
     if (index < 0 || index >= int(m_config.recent.size())) return;
 
@@ -1125,6 +1265,8 @@ void App::openFavoriteIndex(int index) {
     openSingleOrSeries(path);
 }
 
+// "属性" is built from whatever the backend knows plus local file facts; rows
+// with no data are simply omitted so the card never shows empty values.
 void App::openMediaInfo() {
     if (!m_player || !m_state.hasMedia || m_currentPath.empty()) {
         showToast(L"当前没有打开文件");
@@ -1164,6 +1306,11 @@ void App::openMediaInfo() {
     if (info.fileSize > 0) row(L"文件大小", formatSize(info.fileSize));
 
     row(L"解码器", m_state.decoder.empty() ? L"—" : m_state.decoder);
+    {
+        static const wchar_t* const kDecodePrefs[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
+                                                      L"软件解码"};
+        row(L"解码方式", kDecodePrefs[std::clamp(m_hwdecIndex, 0, 2)]);
+    }
     row(L"进度", formatDuration(m_state.position) + L" / " + formatDuration(duration));
     row(L"字幕延迟", std::to_wstring(int(m_subtitleDelay * 1000.0)) + L" ms");
     row(L"音轨延迟", std::to_wstring(int(m_audioDelay * 1000.0)) + L" ms");
@@ -1189,6 +1336,8 @@ void App::openAbout() {
     m_idle = 0.0f;
 }
 
+// Chrome toggles are persisted so they survive a restart; Ctrl+F7/F6/L/M and
+// the menu both funnel through here.
 void App::toggleControlBar() {
     m_showControlBar = !m_showControlBar;
     m_config.showControlBar = m_showControlBar;
@@ -1208,9 +1357,7 @@ void App::setAccentIndex(int index) {
     m_config.accent = m_accentIndex;
     m_config.save();
 
-    static const wchar_t* const kNames[] = {L"紫罗兰", L"海蓝", L"琥珀", L"薄荷",
-                                            L"玫红"};
-    showToast(std::wstring(L"主题色：") + kNames[m_accentIndex]);
+    showToast(std::wstring(L"主题色：") + kAccentNames[m_accentIndex]);
 }
 
 void App::resetLayout() {
@@ -1229,6 +1376,7 @@ void App::resetLayout() {
     showToast(L"界面布局已重置");
 }
 
+// Nine-cell placement: id 0..8 = row-major (top-left, top, top-right, ...).
 void App::setWindowPosition(int preset) {
     if (m_fullscreen) return;
 
@@ -1253,6 +1401,8 @@ void App::setWindowPosition(int preset) {
                  SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
 }
 
+// Move the window (or the fullscreen surface) to another monitor, keeping its
+// size and centering it inside that monitor's work area.
 void App::moveToMonitor(int index) {
     MonitorSearch search;
     search.target = index;
@@ -1295,6 +1445,9 @@ int App::currentMonitorIndex() const {
     return match.found ? match.index : 0;
 }
 
+// "全屏+" is fullscreen with the chrome hidden; the pre-fullscreen visibility
+// is restored in toggleFullscreen() when leaving. A plain fullscreen keeps the
+// user's current chrome settings.
 void App::toggleFullscreenPlus() {
     if (m_fullscreen) {
         toggleFullscreen();
@@ -1345,6 +1498,8 @@ void App::toggleDeinterlace() {
     showToast(m_deinterlace ? L"去隔行：开" : L"去隔行：关");
 }
 
+// Picture controls are applied in place (no restart). The backend is expected
+// to ignore them when there is no video; the toast still confirms the toggle.
 void App::adjustEqualizer(int property, int delta) {
     property = std::clamp(property, 0, 3);
     if (delta == 0) {
@@ -1392,6 +1547,158 @@ void App::toggleVideoFilter(int which) {
     }
 }
 
+// The decoder is chosen when a file is opened, so applying a new preference to
+// the current file means reloading it at the same position.
+void App::setHardwareDecode(int index) {
+    index = std::clamp(index, 0, 2);
+    if (index == m_hwdecIndex) {
+        showToast(L"已经是当前解码方式");
+        return;
+    }
+
+    m_hwdecIndex = index;
+    m_config.hardwareDecoding = m_hwdecIndex;
+    m_config.save();
+
+    if (m_player) m_player->setHardwareDecoding(HwDecMode(m_hwdecIndex));
+    if (m_state.hasMedia && !m_currentPath.empty()) {
+        reloadForDecoderChange();
+    }
+
+    static const wchar_t* const kLabels[] = {L"解码方式：自动（优先硬件）",
+                                             L"解码方式：D3D11VA 硬解",
+                                             L"解码方式：软件解码（CPU）"};
+    showToast(kLabels[m_hwdecIndex]);
+}
+
+void App::reloadForDecoderChange() {
+    if (!m_player || m_currentPath.empty()) return;
+
+    const double position = m_state.position;
+    const bool wasPlaying = m_state.playing;
+    if (!m_player->openAt(m_currentPath, position)) return;
+
+    if (wasPlaying) {
+        m_player->play();
+    } else {
+        m_player->pause();
+    }
+    m_endedHandled = false;
+}
+
+void App::selectAudioDevice(int index) {
+    if (index < 0 || index >= int(m_audioDevices.size())) return;
+
+    const AudioDeviceInfo& device = m_audioDevices[size_t(index)];
+    if (m_player) m_player->setAudioDevice(device.name);
+    m_audioDeviceLabel = device.description;
+    m_config.audioDevice = device.name;
+    m_config.save();
+    showToast(L"音频设备：" + device.description);
+}
+
+// Settings pills behave like combo boxes: clicking one opens the regular
+// context-menu widget right below the pill, reusing all of its navigation and
+// hit testing. Executing an entry updates the value and leaves the panel open.
+void App::openSettingsDropdown(SettingsAction action) {
+    const D2D1_RECT_F anchor = m_ui.settingsControlRect(action);
+    m_contextItems.clear();
+    m_contextPath.clear();
+
+    auto leaf = [](std::wstring label, ContextAction act, bool checked = false, int id = -1,
+                   bool enabled = true) {
+        ContextMenuItem item;
+        item.label = std::move(label);
+        item.action = act;
+        item.checked = checked;
+        item.id = id;
+        item.enabled = enabled;
+        return item;
+    };
+
+    switch (action) {
+        case SettingsAction::Decoder: {
+            static const wchar_t* const kNames[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
+                                                    L"软件（CPU）"};
+            for (int i = 0; i < 3; ++i) {
+                m_contextItems.push_back(
+                    leaf(kNames[i], ContextAction::SetHardwareDecode, m_hwdecIndex == i, i));
+            }
+            break;
+        }
+        case SettingsAction::AudioDevice: {
+            m_audioDevices = m_player ? m_player->audioDevices() : std::vector<AudioDeviceInfo>{};
+            for (int i = 0; i < int(m_audioDevices.size()); ++i) {
+                const AudioDeviceInfo& device = m_audioDevices[size_t(i)];
+                m_contextItems.push_back(leaf(device.description,
+                                              ContextAction::SelectAudioDevice,
+                                              device.selected, i));
+            }
+            if (m_contextItems.empty()) {
+                m_contextItems.push_back(
+                    leaf(L"没有可用的音频设备", ContextAction::None, false, -1, false));
+            }
+            break;
+        }
+        case SettingsAction::AudioTrack: {
+            m_contextItems.push_back(
+                leaf(L"关闭音轨", ContextAction::SelectAudio, false, -1));
+            if (m_player) {
+                for (const auto& track : m_player->audioTracks()) {
+                    m_contextItems.push_back(leaf(track.title, ContextAction::SelectAudio,
+                                                  track.selected, track.id));
+                }
+            }
+            break;
+        }
+        case SettingsAction::SubtitleTrack: {
+            m_contextItems.push_back(leaf(L"关闭字幕", ContextAction::SelectSubtitle,
+                                          !m_subtitlesVisible, -1));
+            if (m_player) {
+                for (const auto& track : m_player->subtitleTracks()) {
+                    m_contextItems.push_back(leaf(track.title, ContextAction::SelectSubtitle,
+                                                  track.selected && m_subtitlesVisible,
+                                                  track.id));
+                }
+            }
+            break;
+        }
+        case SettingsAction::Channel: {
+            static const wchar_t* const kNames[] = {L"立体声", L"仅左声道", L"仅右声道"};
+            for (int i = 0; i < 3; ++i) {
+                m_contextItems.push_back(leaf(kNames[i], ContextAction::AudioChannel,
+                                              m_audioChannels == i, i));
+            }
+            break;
+        }
+        default:
+            return;
+    }
+
+    m_contextX = anchor.left;
+    m_contextY = anchor.bottom + 4.0f;
+    m_contextOpen = true;
+    m_idle = 0.0f;
+}
+
+// Called right before the current file is replaced. A file watched past 95%
+// counts as finished: store a full progress bar and drop its resume point so
+// the next open starts from the beginning.
+bool App::finalizeCurrentProgress() {
+    if (!m_player || m_currentPath.empty()) return false;
+
+    const PlayerSnapshot snap = m_player->snapshot();
+    if (snap.duration <= 1.0 || snap.position <= 0.0) return false;
+
+    if (snap.position >= snap.duration * kFinishedRatio) {
+        m_config.setFileProgress(m_currentPath, snap.duration);
+        m_config.clearResume(m_currentPath);
+        return true;
+    }
+    m_config.setFileProgress(m_currentPath, snap.position);
+    return false;
+}
+
 void App::setSubtitleFontSize(int delta) {
     m_config.subtitleFontSize = std::clamp(m_config.subtitleFontSize + delta, 20, 96);
     applyPlayerSettings();
@@ -1422,6 +1729,8 @@ void App::setAudioDelaySeconds(double seconds) {
     showToast(buffer);
 }
 
+// Volume helpers keep the mute state sensible: raising the volume from 0
+// always un-mutes, so the menu never looks stuck at silence.
 void App::adjustVolume(double delta) {
     if (!m_player) return;
     setVolumePercent(m_player->snapshot().volume + delta);
@@ -1447,17 +1756,23 @@ void App::openConfigFolder() {
     ShellExecuteW(nullptr, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
 }
 
+// Hard reset of preferences: Config keeps the saved playlist, everything else
+// (delays, resume points, favorites, theme) goes back to defaults.
 void App::resetAllSettings() {
     m_config.resetDefaults();
     m_showControlBar = true;
     m_showTitleBar = true;
     m_accentIndex = 0;
+    m_hwdecIndex = 0;
+    m_audioDeviceLabel.clear();
     m_loopPlaylist = false;
     m_shuffle = false;
     m_subtitleDelay = 0.0;
     m_audioDelay = 0.0;
     applyPlayerSettings();
     if (m_player) {
+        m_player->setHardwareDecoding(HwDecMode::Auto);
+        m_player->setAudioDevice(L"auto");
         m_player->setOutputFormat(DXGI_FORMAT_B8G8R8A8_UNORM);
         m_player->setSubtitleDelay(0.0);
         m_player->setAudioDelay(0.0);
@@ -1467,10 +1782,15 @@ void App::resetAllSettings() {
     showToast(L"设置已恢复默认");
 }
 
+// Build the PotPlayer-style menu for the current state. The tree is re-created
+// on every right-click so checked states, track lists and recent items are
+// always live; the UI keeps a copy in UiState while the menu is open.
 void App::buildContextMenu(float x, float y) {
     m_contextItems.clear();
     m_contextPath.clear();
 
+    // leaf: a clickable row. node: a submenu. Both carry the same shortcut /
+    // separator / checked / id payload as Ui draws them.
     auto leaf = [](std::wstring label, ContextAction action, bool enabled = true,
                    bool checked = false, int id = -1, bool separator = false,
                    std::wstring shortcut = {}) {
@@ -1499,7 +1819,7 @@ void App::buildContextMenu(float x, float y) {
     const bool hasMedia = m_state.hasMedia;
     const bool canPlay = hasMedia || !m_playlist.empty();
 
-    // ---- 打开 / 关闭 -------------------------------------------------
+    // Root: open / close
     m_contextItems.push_back(
         leaf(L"打开文件…", ContextAction::OpenFile, true, false, -1, false, L"F3"));
 
@@ -1525,7 +1845,7 @@ void App::buildContextMenu(float x, float y) {
     openItems.push_back(node(L"最近播放", std::move(recentItems)));
     m_contextItems.push_back(node(L"打开", std::move(openItems)));
 
-    // ---- 工具栏 ------------------------------------------------------
+    // Toolbar visibility
     std::vector<ContextMenuItem> toolbarItems;
     toolbarItems.push_back(leaf(L"控制栏", ContextAction::ToggleControlBar, true,
                                 m_showControlBar, -1, false, L"F7"));
@@ -1537,7 +1857,7 @@ void App::buildContextMenu(float x, float y) {
                                 m_libraryOpen, -1, false, L"M"));
     m_contextItems.push_back(node(L"工具栏", std::move(toolbarItems)));
 
-    // ---- 收藏 --------------------------------------------------------
+    // Favorites
     std::vector<ContextMenuItem> favoriteItems;
     favoriteItems.push_back(leaf(L"收藏当前文件", ContextAction::AddFavorite,
                                  hasMedia && !m_currentPath.empty(), false, -1, false,
@@ -1556,7 +1876,7 @@ void App::buildContextMenu(float x, float y) {
     m_contextItems.push_back(
         leaf(L"关闭", ContextAction::CloseMedia, true, false, -1, false, L"F4"));
 
-    // ---- 播放 --------------------------------------------------------
+    // Playback
     std::vector<ContextMenuItem> playItems;
     playItems.push_back(leaf(m_state.playing ? L"暂停" : L"播放", ContextAction::PlayPause,
                              canPlay, false, -1, false, L"空格"));
@@ -1597,7 +1917,7 @@ void App::buildContextMenu(float x, float y) {
     playItems.push_back(leaf(L"随机播放", ContextAction::ShuffleToggle, true, m_shuffle));
     m_contextItems.push_back(node(L"播放", std::move(playItems), true));
 
-    // ---- 字幕 --------------------------------------------------------
+    // Subtitles
     std::vector<ContextMenuItem> subtitleItems;
     subtitleItems.push_back(leaf(L"显示字幕", ContextAction::SubtitleToggle, true,
                                  m_subtitlesVisible, -1, false, L"V"));
@@ -1647,7 +1967,7 @@ void App::buildContextMenu(float x, float y) {
     subtitleItems.push_back(node(L"字幕样式", std::move(subtitleStyle)));
     m_contextItems.push_back(node(L"字幕", std::move(subtitleItems)));
 
-    // ---- 视频 --------------------------------------------------------
+    // Video
     std::vector<ContextMenuItem> videoItems;
     std::vector<ContextMenuItem> aspectItems;
     static const wchar_t* const kAspectLabels[] = {L"自动", L"16:9", L"4:3", L"1:1",
@@ -1677,6 +1997,18 @@ void App::buildContextMenu(float x, float y) {
         leaf(L"HDR 输出（实验）", ContextAction::ToggleHdr, m_renderer.hdrAvailable(),
              m_renderer.hdrEnabled()));
 
+    // Decoder preference. The current value is cached in Config and applied to
+    // the next file; selecting a different one reloads the current file so the
+    // switch is visible immediately.
+    std::vector<ContextMenuItem> decoderItems;
+    static const wchar_t* const kDecoderLabels[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
+                                                    L"软件解码（CPU）"};
+    for (int i = 0; i < 3; ++i) {
+        decoderItems.push_back(leaf(kDecoderLabels[i], ContextAction::SetHardwareDecode,
+                                    true, m_hwdecIndex == i, i));
+    }
+    videoItems.push_back(node(L"解码方式", std::move(decoderItems), true));
+
     std::vector<ContextMenuItem> equalizerItems;
     static const wchar_t* const kEqualizerNames[] = {L"亮度", L"对比度", L"饱和度",
                                                      L"伽马"};
@@ -1692,10 +2024,10 @@ void App::buildContextMenu(float x, float y) {
     }
     equalizerItems.push_back(
         leaf(L"全部复位", ContextAction::Equalizer, true, false, -1, true));
-    videoItems.push_back(node(L"画面调节", std::move(equalizerItems)));
+    videoItems.push_back(node(L"画面调节", std::move(equalizerItems), true));
     m_contextItems.push_back(node(L"视频", std::move(videoItems)));
 
-    // ---- 声音 --------------------------------------------------------
+    // Sound
     std::vector<ContextMenuItem> soundItems;
     soundItems.push_back(leaf(L"静音", ContextAction::ToggleMute, true, m_state.muted,
                               false, L"Ctrl+M"));
@@ -1720,6 +2052,20 @@ void App::buildContextMenu(float x, float y) {
         }
     }
     soundItems.push_back(node(L"音轨", std::move(audioTracks)));
+
+    // Audio output devices. The list is queried from mpv each time the menu is
+    // built and cached in m_audioDevices so the click only carries an index.
+    m_audioDevices = m_player ? m_player->audioDevices() : std::vector<AudioDeviceInfo>{};
+    std::vector<ContextMenuItem> deviceItems;
+    for (int i = 0; i < int(m_audioDevices.size()); ++i) {
+        const AudioDeviceInfo& device = m_audioDevices[size_t(i)];
+        deviceItems.push_back(leaf(device.description, ContextAction::SelectAudioDevice,
+                                   true, device.selected, i));
+    }
+    if (deviceItems.empty()) {
+        deviceItems.push_back(leaf(L"默认设备", ContextAction::SelectAudioDevice, false));
+    }
+    soundItems.push_back(node(L"音频设备", std::move(deviceItems), true));
 
     std::vector<ContextMenuItem> audioDelayItems;
     static const double kAudioDelays[] = {-0.5, -0.1, 0.0, 0.1, 0.5};
@@ -1746,7 +2092,7 @@ void App::buildContextMenu(float x, float y) {
     soundItems.push_back(node(L"声道", std::move(channelItems)));
     m_contextItems.push_back(node(L"声音", std::move(soundItems)));
 
-    // ---- 滤镜 --------------------------------------------------------
+    // Filters
     std::vector<ContextMenuItem> filterItems;
     filterItems.push_back(
         leaf(L"去隔行", ContextAction::Deinterlace, hasMedia, m_deinterlace));
@@ -1758,11 +2104,9 @@ void App::buildContextMenu(float x, float y) {
                                -1, true));
     m_contextItems.push_back(node(L"滤镜", std::move(filterItems)));
 
-    // ---- 皮肤 --------------------------------------------------------
+    // Skin
     std::vector<ContextMenuItem> skinItems;
     std::vector<ContextMenuItem> accentItems;
-    static const wchar_t* const kAccentNames[] = {L"紫罗兰", L"海蓝", L"琥珀", L"薄荷",
-                                                  L"玫红"};
     for (int i = 0; i < kAccentCount; ++i) {
         accentItems.push_back(leaf(kAccentNames[i], ContextAction::AccentColor, true,
                                    m_accentIndex == i, i));
@@ -1772,7 +2116,7 @@ void App::buildContextMenu(float x, float y) {
         leaf(L"重置界面布局", ContextAction::ResetLayout, true, false, -1, true));
     m_contextItems.push_back(node(L"皮肤", std::move(skinItems)));
 
-    // ---- 配置 / 语言 / 其他 ------------------------------------------
+    // Config / language / other
     std::vector<ContextMenuItem> configItems;
     configItems.push_back(
         leaf(L"选项…", ContextAction::Settings, true, false, -1, false, L"F5"));
@@ -1788,7 +2132,7 @@ void App::buildContextMenu(float x, float y) {
         leaf(L"关于…", ContextAction::ShowAbout, true, false, -1, true, L"F1"));
     m_contextItems.push_back(node(L"配置/语言/其他", std::move(configItems)));
 
-    // ---- 帧位 --------------------------------------------------------
+    // Window position
     std::vector<ContextMenuItem> positionItems;
     static const wchar_t* const kPositionNames[] = {
         L"左上", L"上", L"右上", L"左", L"居中", L"右", L"左下", L"下", L"右下"};
@@ -1798,7 +2142,7 @@ void App::buildContextMenu(float x, float y) {
     }
     m_contextItems.push_back(node(L"帧位", std::move(positionItems), true));
 
-    // ---- 比例 --------------------------------------------------------
+    // Aspect ratio
     std::vector<ContextMenuItem> aspectTop;
     for (int i = 0; i < 6; ++i) {
         aspectTop.push_back(
@@ -1806,7 +2150,7 @@ void App::buildContextMenu(float x, float y) {
     }
     m_contextItems.push_back(node(L"比例", std::move(aspectTop)));
 
-    // ---- 屏幕 --------------------------------------------------------
+    // Screen
     std::vector<ContextMenuItem> screenItems;
     screenItems.push_back(
         leaf(L"窗口置顶", ContextAction::AlwaysOnTop, true, m_alwaysOnTop));
@@ -1832,13 +2176,13 @@ void App::buildContextMenu(float x, float y) {
     screenItems.push_back(node(L"显示器", std::move(monitorItems)));
     m_contextItems.push_back(node(L"屏幕", std::move(screenItems)));
 
-    // ---- 全屏 --------------------------------------------------------
+    // Fullscreen
     m_contextItems.push_back(leaf(L"全屏", ContextAction::Fullscreen, true, m_fullscreen,
                                   -1, true, L"Enter"));
     m_contextItems.push_back(leaf(L"全屏+", ContextAction::FullscreenPlus, true,
                                   m_plusFullscreen, -1, false, L"Ctrl+Enter"));
 
-    // ---- 底部 --------------------------------------------------------
+    // Bottom group (options / list / control / info / about / exit)
     m_contextItems.push_back(
         leaf(L"选项…", ContextAction::Settings, true, false, -1, true, L"F5"));
     m_contextItems.push_back(leaf(L"列表…", ContextAction::TogglePlaylist, true,
@@ -1857,6 +2201,14 @@ void App::buildContextMenu(float x, float y) {
     m_contextOpen = true;
 }
 
+// Dispatch one leaf row. Actions whose payload is not obvious from the enum
+// name are decoded here:
+//   RecentFile / FavoriteFile  -> index into Config lists
+//   SeekBackward / SeekForward -> seconds
+//   SetSubtitleDelay / AudioDelay -> milliseconds
+//   Equalizer                  -> property * 3 + op, or -1 to reset all
+//   WindowPosition             -> 0..8 nine-cell position
+//   MonitorSelect              -> EnumDisplayMonitors index
 void App::executeContextItem(const ContextMenuItem& item) {
     switch (item.action) {
         case ContextAction::SetSpeed:
@@ -1993,6 +2345,12 @@ void App::executeContextItem(const ContextMenuItem& item) {
             break;
         case ContextAction::AudioChannel:
             setAudioChannelMode(item.id);
+            break;
+        case ContextAction::SelectAudioDevice:
+            selectAudioDevice(item.id);
+            break;
+        case ContextAction::SetHardwareDecode:
+            setHardwareDecode(item.id);
             break;
         case ContextAction::ToggleMute:
             toggleMute();
@@ -2568,6 +2926,7 @@ void App::onKeyDown(WPARAM key) {
         case VK_F11:
             toggleFullscreen();
             break;
+        // Function keys mirror the bottom of the context menu.
         case VK_F1:
             openAbout();
             break;
@@ -2826,18 +3185,21 @@ void App::removePlaylistItem(int index) {
 void App::openMedia(const std::wstring& path) {
     if (!m_player) return;
 
-    saveResume();
+    if (!finalizeCurrentProgress()) {
+        saveResume();
+    }
 
     double start = 0.0;
     if (m_config.resumeEnabled) {
         start = m_config.resumePosition(path);
     }
 
+    // hwdec is picked when a file is loaded, so set the preference first.
+    m_player->setHardwareDecoding(HwDecMode(std::clamp(m_hwdecIndex, 0, 2)));
     if (!m_player->openAt(path, start)) return;
     m_currentPath = path;
     pushRecent(path);
     m_config.save();
-
     const PlayerSnapshot snap = m_player->snapshot();
     m_state.hasMedia = true;
     m_state.title = snap.title;
@@ -3001,6 +3363,21 @@ void App::handleSettingsAction(SettingsAction action) {
         case SettingsAction::Resume:
             m_config.resumeEnabled = !m_config.resumeEnabled;
             m_config.save();
+            break;
+        case SettingsAction::Decoder:
+            openSettingsDropdown(SettingsAction::Decoder);
+            break;
+        case SettingsAction::AudioDevice:
+            openSettingsDropdown(SettingsAction::AudioDevice);
+            break;
+        case SettingsAction::AudioTrack:
+            openSettingsDropdown(SettingsAction::AudioTrack);
+            break;
+        case SettingsAction::SubtitleTrack:
+            openSettingsDropdown(SettingsAction::SubtitleTrack);
+            break;
+        case SettingsAction::Channel:
+            openSettingsDropdown(SettingsAction::Channel);
             break;
         case SettingsAction::Hdr: {
             if (!m_renderer.hdrAvailable()) break;
@@ -3307,6 +3684,7 @@ void App::toggleFullscreen() {    if (!m_fullscreen) {
                      SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
         m_fullscreen = false;
 
+        // Leaving "全屏+" restores whatever chrome was visible before it.
         if (m_plusFullscreen) {
             m_plusFullscreen = false;
             m_showControlBar = m_savedPlusControls;

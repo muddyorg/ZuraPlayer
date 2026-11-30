@@ -64,6 +64,9 @@ public:
                            int gamma) override;
     void setAudioChannelMode(AudioChannelMode mode) override;
     void setVideoFilter(VideoFilter filter, bool enabled) override;
+    void setHardwareDecoding(HwDecMode mode) override;
+    std::vector<AudioDeviceInfo> audioDevices() const override;
+    void setAudioDevice(const std::wstring& name) override;
     MediaInfo mediaInfo() const override;
     std::wstring backendName() const override;
 

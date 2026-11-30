@@ -95,6 +95,27 @@ void Config::load() {
             continue;
         }
 
+        // Playlist metadata: total duration and last watched position.
+        if (line.rfind("duration|", 0) == 0 || line.rfind("progress|", 0) == 0) {
+            const bool isDuration = line.rfind("duration|", 0) == 0;
+            const std::vector<std::string> parts = split(line, '|');
+            if (parts.size() >= 3) {
+                const std::wstring path = fromUtf8(parts[1]);
+                const double seconds = std::strtod(parts[2].c_str(), nullptr);
+                if (!path.empty() && seconds > 0.0) {
+                    auto& list = isDuration ? m_durations : m_progress;
+                    auto it = std::find_if(list.begin(), list.end(),
+                                           [&](const auto& entry) { return entry.first == path; });
+                    if (it != list.end()) {
+                        it->second = seconds;
+                    } else {
+                        list.emplace_back(path, seconds);
+                    }
+                }
+            }
+            continue;
+        }
+
         if (line.rfind("playlist|", 0) == 0) {
             const std::wstring path = fromUtf8(line.substr(9));
             if (!path.empty()) playlist.push_back(path);
@@ -147,6 +168,10 @@ void Config::load() {
             showTitleBar = value != "0";
         } else if (key == "accent") {
             accent = std::clamp(std::atoi(value.c_str()), 0, 7);
+        } else if (key == "hwdec") {
+            hardwareDecoding = std::clamp(std::atoi(value.c_str()), 0, 2);
+        } else if (key == "audio_device") {
+            audioDevice = fromUtf8(value);
         }
     }
 }
@@ -174,6 +199,8 @@ void Config::save() {
     output << "show_controls=" << (showControlBar ? 1 : 0) << "\n";
     output << "show_title=" << (showTitleBar ? 1 : 0) << "\n";
     output << "accent=" << accent << "\n";
+    output << "hwdec=" << hardwareDecoding << "\n";
+    output << "audio_device=" << toUtf8(audioDevice) << "\n";
 
     // Keep the store bounded.
     if (m_resume.size() > 300) {
@@ -183,6 +210,22 @@ void Config::save() {
     for (const auto& [path, seconds] : m_resume) {
         if (seconds <= 0.0) continue;
         output << "resume|" << toUtf8(path) << "|" << seconds << "\n";
+    }
+
+    // Playlist metadata, bounded the same way as resume points.
+    if (m_durations.size() > 400) {
+        m_durations.erase(m_durations.begin(), m_durations.begin() + (m_durations.size() - 400));
+    }
+    if (m_progress.size() > 400) {
+        m_progress.erase(m_progress.begin(), m_progress.begin() + (m_progress.size() - 400));
+    }
+    for (const auto& [path, seconds] : m_durations) {
+        if (seconds <= 0.0) continue;
+        output << "duration|" << toUtf8(path) << "|" << seconds << "\n";
+    }
+    for (const auto& [path, seconds] : m_progress) {
+        if (seconds <= 0.0) continue;
+        output << "progress|" << toUtf8(path) << "|" << seconds << "\n";
     }
 
     output << "playlist_index=" << playlistIndex << "\n";
@@ -198,6 +241,8 @@ void Config::save() {
     }
 }
 
+// Restores preference defaults (favorites, recent files and resume points are
+// dropped; the saved playlist is intentionally kept).
 void Config::resetDefaults() {
     ensureLoaded();
 
@@ -212,8 +257,12 @@ void Config::resetDefaults() {
     showControlBar = true;
     showTitleBar = true;
     accent = 0;
+    hardwareDecoding = 0;
+    audioDevice.clear();
 
     m_resume.clear();
+    m_durations.clear();
+    m_progress.clear();
     favorites.clear();
     recent.clear();
 }
@@ -239,4 +288,42 @@ void Config::clearResume(const std::wstring& path) {
     const auto it = std::find_if(m_resume.begin(), m_resume.end(),
                                  [&](const auto& entry) { return entry.first == path; });
     if (it != m_resume.end()) m_resume.erase(it);
+}
+
+double Config::fileDuration(const std::wstring& path) const {
+    const auto it = std::find_if(m_durations.begin(), m_durations.end(),
+                                 [&](const auto& entry) { return entry.first == path; });
+    return it == m_durations.end() ? 0.0 : it->second;
+}
+
+void Config::setFileDuration(const std::wstring& path, double seconds) {
+    if (path.empty() || seconds <= 0.0) return;
+    ensureLoaded();
+
+    auto it = std::find_if(m_durations.begin(), m_durations.end(),
+                           [&](const auto& entry) { return entry.first == path; });
+    if (it == m_durations.end()) {
+        m_durations.emplace_back(path, seconds);
+    } else {
+        it->second = seconds;
+    }
+}
+
+double Config::fileProgress(const std::wstring& path) const {
+    const auto it = std::find_if(m_progress.begin(), m_progress.end(),
+                                 [&](const auto& entry) { return entry.first == path; });
+    return it == m_progress.end() ? 0.0 : it->second;
+}
+
+void Config::setFileProgress(const std::wstring& path, double seconds) {
+    if (path.empty() || seconds < 0.0) return;
+    ensureLoaded();
+
+    auto it = std::find_if(m_progress.begin(), m_progress.end(),
+                           [&](const auto& entry) { return entry.first == path; });
+    if (it == m_progress.end()) {
+        m_progress.emplace_back(path, seconds);
+    } else {
+        it->second = seconds;
+    }
 }

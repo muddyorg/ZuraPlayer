@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="UTF-8"?>
+
 <!--
   Convenience solution entry point.
 
@@ -10,24 +10,21 @@
 -->
 <Solution>
 	<Configurations>
-		<BuildType Name="Debug"/>
-		<BuildType Name="Release"/>
-		<BuildType Name="MinSizeRel"/>
-		<BuildType Name="RelWithDebInfo"/>
-		<Platform Name="x64"/>
+		<BuildType Name="Debug" />
+		<BuildType Name="Release" />
+		<BuildType Name="MinSizeRel" />
+		<BuildType Name="RelWithDebInfo" />
+		<Platform Name="x64" />
 	</Configurations>
-	<Project Path="build/ZuraPlayer.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="b01d6bb1-3f9a-38c0-8f10-24ca60e0c060" DefaultStartup="true">
-		<BuildDependency Project="build/ZERO_CHECK.vcxproj"/>
+	<Project Path="build/ZuraPlayer.vcxproj" Id="b01d6bb1-3f9a-38c0-8f10-24ca60e0c060" DefaultStartup="true">
+		<BuildDependency Project="build/ZERO_CHECK.vcxproj" />
 	</Project>
 	<Folder Name="/CMakePredefinedTargets/">
-		<Project Path="build/ALL_BUILD.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="e4fe8821-e04a-3909-bcf1-9845f0c3f7f3">
-			<BuildDependency Project="build/ZERO_CHECK.vcxproj"/>
-			<BuildDependency Project="build/ZuraPlayer.vcxproj"/>
-			<Build Solution="Debug|*" Project="false"/>
-			<Build Solution="Release|*" Project="false"/>
-			<Build Solution="MinSizeRel|*" Project="false"/>
-			<Build Solution="RelWithDebInfo|*" Project="false"/>
+		<Project Path="build/ALL_BUILD.vcxproj" Id="8e2f3087-814f-341a-92fc-325ee4894bd0">
+			<BuildDependency Project="build/ZERO_CHECK.vcxproj" />
+			<BuildDependency Project="build/ZuraPlayer.vcxproj" />
+			<Build Project="false" />
 		</Project>
-		<Project Path="build/ZERO_CHECK.vcxproj" Type="8bc9ceb8-8b4a-11d0-8d11-00a0c91bc942" Id="0dd0d3c6-d254-3896-b7c7-da8de6b94d41"/>
+		<Project Path="build/ZERO_CHECK.vcxproj" Id="f12849e2-1781-3b10-9def-b1f9f1afffc0" />
 	</Folder>
 </Solution>

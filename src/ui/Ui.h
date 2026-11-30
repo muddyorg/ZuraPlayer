@@ -23,6 +23,12 @@ enum class SettingsAction {
     Resume,
     Hdr,
     Association,
+    // Playback column: each row cycles through its choices.
+    Decoder,
+    AudioDevice,
+    AudioTrack,
+    SubtitleTrack,
+    Channel,
     Close,
 };
 
@@ -72,42 +78,57 @@ enum class ContextAction {
 
     // Added for the PotPlayer-style menu.
     CloseMedia,
+    // Open recent / favorites: id is the index into Config::recent/favorites.
     RecentFile,
     FavoriteFile,
     AddFavorite,
     ClearFavorites,
     ClearRecent,
+    // Chrome visibility toggles.
     ToggleControlBar,
     ToggleTitleBar,
     TogglePlaylist,
     ToggleMediaLibrary,
+    // Playback: seek actions use id = seconds; SeekStart/End ignore it.
     StepFrame,
     SeekBackward,
     SeekForward,
     SeekStart,
     SeekEnd,
+    // Subtitles: delay-style actions use id = milliseconds.
     SetSubtitleDelay,
     SubtitleFontSize,
     SubtitleFont,
     SubtitleColor,
     SubtitleBackground,
     SubtitleBorder,
+    // Picture: SetRotation uses id = degrees; flips are toggles.
     SetRotation,
     FlipHorizontal,
     FlipVertical,
     Deinterlace,
+    // Equalizer: id = property * 3 + operation (0 = -5, 1 = +5, 2 = reset),
+    // or -1 to reset every component.
     Equalizer,
+    // Audio: channel uses id = AudioChannelMode, volume uses percentages.
     AudioChannel,
     ToggleMute,
     VolumeDelta,
     SetVolume,
     AudioDelay,
+    // Audio output device: id indexes App's cached audioDevices() list.
+    SelectAudioDevice,
+    // Decoding preference: id = HwDecMode (0 auto, 1 D3D11VA, 2 software).
+    SetHardwareDecode,
+    // Filters / theme / layout.
     VideoFilterToggle,
     AccentColor,
     ResetLayout,
+    // Window: nine-cell position id, monitor index, borderless plus-fullscreen.
     WindowPosition,
     MonitorSelect,
     FullscreenPlus,
+    // Modal info cards and maintenance.
     ShowInfo,
     ShowAbout,
     OpenConfigFolder,
@@ -116,6 +137,9 @@ enum class ContextAction {
     ToggleHdr,
 };
 
+// One entry of the self-drawn context menu. Items with `children` render a
+// submenu instead of firing `action`; `shortcut` is the right-aligned key hint
+// and `checked` draws the accent tick.
 struct ContextMenuItem {
     std::wstring label;
     std::wstring shortcut;
@@ -123,6 +147,8 @@ struct ContextMenuItem {
     bool enabled = true;
     bool separatorBefore = false;
     bool checked = false;
+    // Action-specific payload. Convention is documented where it is consumed
+    // (speed index, track id, milliseconds, style property, ...).
     int id = -1;
     std::vector<ContextMenuItem> children;
 
@@ -171,6 +197,10 @@ struct UiState {
     int playlistDragRow = -1;
     int playlistDropRow = -1;
     std::vector<uint8_t> playlistSelected;
+    // Per-row media facts: duration in seconds (0 = unknown) and watched
+    // fraction (0..1, negative = unknown).
+    std::vector<double> playlistDurations;
+    std::vector<float> playlistProgress;
 
     bool showSettings = false;
     float settingsAlpha = 0.0f;
@@ -183,6 +213,12 @@ struct UiState {
     bool hdrEnabled = false;
     bool hdrAvailable = false;
     bool associationRegistered = false;
+    // Playback column values, shown as cycling pills in the settings card.
+    int decoderMode = 0;
+    std::wstring audioDeviceLabel;
+    std::wstring audioTrackLabel;
+    std::wstring subtitleTrackLabel;
+    int channelMode = 0;
     SettingsAction settingsHover = SettingsAction::None;
 
     bool showLibrary = false;
@@ -198,21 +234,23 @@ struct UiState {
     int menuIndex = -1;
     int menuSelectionCount = 0;
 
+    // Context menu. contextPath holds the hovered index at each level, starting
+    // from the root: [section, child, ...]. Panels are drawn for every entry in
+    // the path plus one more when the deepest item opens a submenu.
     bool showContextMenu = false;
     float contextX = 0.0f;
     float contextY = 0.0f;
     std::vector<ContextMenuItem> contextItems;
-    // Chain of highlighted item indices, one per open menu level. The deepest
-    // level is highlighted; when that item has children one more panel is drawn.
     std::vector<int> contextPath;
 
-    // Chrome / theme.
+    // Chrome visibility and the active skin's accent pair (base + hover).
     bool showControlBar = true;
     bool showTitleBar = true;
     unsigned accent = 0x7C6CFF;
     unsigned accentHi = 0xA89BFF;
 
-    // Modal info card ("属性" / "关于").
+    // Modal info card shared by "属性" and "关于": title, label/value rows and
+    // an optional footer hint.
     bool showInfo = false;
     std::wstring infoTitle;
     std::vector<std::pair<std::wstring, std::wstring>> infoRows;
@@ -276,6 +314,8 @@ public:
     [[nodiscard]] float titleBarHeight() const { return m_titleBarHeight; }
     [[nodiscard]] SettingsAction settingsHit(float x, float y) const;
     [[nodiscard]] bool settingsContains(float x, float y) const;
+    // Rect of a settings row's value control, used to anchor its dropdown.
+    [[nodiscard]] D2D1_RECT_F settingsControlRect(SettingsAction action) const;
 
     // Media library.
     void pushThumbnail(const std::wstring& path, int width, int height,
@@ -286,6 +326,8 @@ public:
 
     [[nodiscard]] MenuAction menuHit(float x, float y) const;
     [[nodiscard]] bool menuContains(float x, float y) const;
+    // Multi-level context menu hit testing. Levels are indexed from the root
+    // (0); overlapping panels resolve to the topmost (last drawn) level.
     [[nodiscard]] int contextLevelAt(float x, float y) const;
     [[nodiscard]] int contextItemAt(int level, float x, float y) const;
     [[nodiscard]] int contextLevelCount() const { return int(m_contextLevels.size()); }
@@ -346,6 +388,11 @@ private:
     D2D1_RECT_F m_settingsResume{};
     D2D1_RECT_F m_settingsHdr{};
     D2D1_RECT_F m_settingsAssociation{};
+    D2D1_RECT_F m_settingsDecoder{};
+    D2D1_RECT_F m_settingsAudioDevice{};
+    D2D1_RECT_F m_settingsAudioTrack{};
+    D2D1_RECT_F m_settingsSubtitleTrack{};
+    D2D1_RECT_F m_settingsChannel{};
 
     float m_barTop = 0.0f;
     float m_centerY = 0.0f;
@@ -392,12 +439,16 @@ private:
     D2D1_RECT_F m_menuReveal{};
     D2D1_RECT_F m_menuClearAll{};
 
+    // One panel of the context menu, as laid out during the last draw. Items
+    // are the clickable rows in the same order as the item list.
     struct ContextLevel {
         D2D1_RECT_F rect{};
         std::vector<D2D1_RECT_F> items;
     };
     std::vector<ContextLevel> m_contextLevels;
 
+    // Mirrors of the accent/visibility state, refreshed in draw()/drawBackdrop()
+    // so every widget and hit test sees the same values.
     unsigned m_accent = 0x7C6CFF;
     unsigned m_accentHi = 0xA89BFF;
     bool m_controlBarVisible = true;

@@ -149,7 +149,12 @@ $vulkanTarget = Join-Path $binDir 'vulkan-1.dll'
 if (Test-Vulkan11 $vulkanTarget) {
     Write-Host "  keeping $vulkanTarget"
 } elseif (Test-Vulkan11 'C:\Windows\System32\vulkan-1.dll') {
-    Write-Host '  system Vulkan loader is already 1.1+; nothing to bundle'
+    # libmpv imports vulkan-1.dll at load time. Bundle the system loader so the
+    # Release folder also works on machines that only have an older loader (or
+    # none at all). The loader itself is the Khronos runtime, redistributable.
+    Write-Step 'Bundling the system Vulkan loader'
+    Copy-Item 'C:\Windows\System32\vulkan-1.dll' $vulkanTarget -Force
+    Write-Host "  bundled loader from C:\Windows\System32\vulkan-1.dll"
 } else {
     $candidates = @()
     foreach ($root in @('C:\Program Files\Google\Chrome\Application',

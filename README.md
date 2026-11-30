@@ -44,10 +44,14 @@ src/
   gfx/                  Renderer：D3D11 + DComp 合成、视频纹理包装、HDR 检测
   ui/                   Ui：自绘标题栏 / 控制栏 / 时间轴 / 播放列表 / 媒体库 / 设置 / 右键菜单
   player/               IPlayer 接口、NullPlayer、MpvPlayer、工厂
-  core/                 VideoFrame、Config、FileAssoc、Thumbnail
+  core/                 VideoFrame、Config、FileAssoc、Thumbnail、MediaProbe
 scripts/
   vs.ps1                configure + 打开解决方案
   fetch-mpv.ps1         下载 libmpv、头文件与 Vulkan 加载器
+  make-icon.ps1         生成 assets/zuraplayer.ico（多尺寸）
+assets/
+  zuraplayer.ico        应用图标（16–256，嵌入 exe）
+  zuraplayer.rc         图标资源脚本
 installer/
   ZuraPlayer.iss        Inno Setup 打包脚本
 third_party/mpv/        libmpv 落地位置（见其 README）
@@ -72,7 +76,22 @@ cmake -S . -B build -G "Visual Studio 18 2026" -A x64
 cmake --build build --config Debug
 ```
 
-产物：`build/bin/Debug/ZuraPlayer.exe`
+产物：`build/bin/Debug/ZuraPlayer.exe`（Release 目录同时包含 `libmpv-2.dll` 与 `vulkan-1.dll`）
+
+### 运行依赖
+
+Release 是绿色目录，共三个文件：
+
+```
+ZuraPlayer.exe     主程序（静态链接 C/C++ 运行库，不需要 VC++ 2015-2022 Redistributable）
+libmpv-2.dll       播放后端（FFmpeg 等已静态链接进这个 DLL）
+vulkan-1.dll       Vulkan 加载器（libmpv 加载时是硬依赖，脚本会随包带上）
+```
+
+- 系统要求 **Windows 10 1703+**（用到 D3D11 / Direct2D / DirectComposition）
+- `vulkan-1.dll` 只用于让 `libmpv` 成功加载；实际解码走 D3D11VA，没有 Vulkan 设备也能播放
+- 目标机若已有 1.1+ 的 Vulkan 加载器，可以删掉随包的 `vulkan-1.dll`
+- 若 `libmpv` 加载失败（例如缺 DLL），程序会自动退回 `NullPlayer`：界面可用，但不能播放
 
 ### 解决方案文件
 
@@ -97,11 +116,11 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/vs.ps1 -Build
 1. 从 [shinchiro/mpv-winbuild-cmake](https://github.com/shinchiro/mpv-winbuild-cmake) 下载 `mpv-dev-x86_64-*.7z`
 2. 安装头文件到 `third_party/mpv/include/mpv/`、运行时到 `third_party/mpv/bin/`
 3. 补齐 `render_d3d11.h`（dev 包未附带时按构建 commit 拉取）
-4. 确保一个 **Vulkan 1.1+ 加载器**（`vulkan-1.dll`）可用，必要时随 DLL 一起放到产物目录
+4. 确保一个 **Vulkan 1.1+ 加载器**（`vulkan-1.dll`）：优先打包系统加载器，没有时从已安装的 Chrome/Edge 中取一个，随产物目录一起分发
 
 CMake 检测到 `include/mpv/client.h` 后自动开启 `ZURA_WITH_MPV`。
 
-> **Vulkan 说明**：libmpv 的 Windows 构建静态依赖 `vulkan-1.dll`。部分机器 System32 里仍是 1.0.x 加载器，会导致 `LoadLibrary` 报 `vkGetPhysicalDeviceProperties2` 找不到。脚本会优先复用系统加载器，否则从已安装的 Chrome/Edge 中取一个 1.1+ 版本随应用分发；两者都没有时会提示到 <https://vulkan.lunarg.com/> 安装运行时。
+> **Vulkan 说明**：libmpv 的 Windows 构建静态依赖 `vulkan-1.dll`。部分机器 System32 里仍是 1.0.x 加载器，会导致 `LoadLibrary` 报 `vkGetPhysicalDeviceProperties2` 找不到。脚本会把系统里 1.1+ 的加载器打包到 `third_party/mpv/bin` 并随产物分发；系统不满足时再从已安装的 Chrome/Edge 取一个 1.1+ 版本；都没有时会提示到 <https://vulkan.lunarg.com/> 安装运行时。
 
 ## 使用
 
@@ -180,8 +199,8 @@ ZuraPlayer.exe "D:\videos"          # 打开文件夹 → 媒体库
 | 打开文件… / 打开 / 工具栏 / 收藏 / 关闭 | 文件对话框、文件夹、最近播放；控制栏 / 标题栏 / 播放列表 / 媒体库开关；收藏当前文件与收藏列表 |
 | 播放 | 播放暂停、停止、上下集、±5s / ±30s、开头结尾、单帧步进、播放速度、循环、随机 |
 | 字幕 | 显示/隐藏、加载、字幕轨道、延迟（±0.1s~±1s）、样式（字号 / 字体 / 颜色 / 背景 / 描边） |
-| 视频 | 画面比例、旋转、水平/垂直翻转、去隔行、HDR、画面调节（亮度 / 对比度 / 饱和度 / 伽马） |
-| 声音 | 静音、音量、音轨、音轨延迟、声道（立体声 / 仅左 / 仅右） |
+| 视频 | 画面比例、旋转、水平/垂直翻转、去隔行、HDR、**解码方式（自动 / D3D11VA 硬解 / 软件）**、画面调节（亮度 / 对比度 / 饱和度 / 伽马） |
+| 声音 | 静音、音量、音轨、**音频设备（输出设备列表）**、音轨延迟、声道（立体声 / 仅左 / 仅右） |
 | 滤镜 | 去隔行、锐化、降噪、重置画面调节 |
 | 皮肤 | 主题色（紫罗兰 / 海蓝 / 琥珀 / 薄荷 / 玫红）、重置界面布局 |
 | 配置/语言/其他 | 选项、打开配置目录、重置所有设置、语言、关于 |
@@ -199,12 +218,13 @@ ZuraPlayer.exe "D:\videos"          # 打开文件夹 → 媒体库
 - 字幕字号（− / +）、字体（循环切换）、颜色（循环切换）
 - 字幕背景 / 描边开关
 - 播放记忆开关
+- **播放列（右侧）**：解码方式（自动 / D3D11VA 硬解 / 软件）、音频设备、音轨、字幕轨道、声道；点击弹出下拉菜单选择，解码方式切换后立即按原位置重载
 - **HDR 输出（实验）**：仅在显示设备支持 HDR 时可开启
 - 文件关联（HKCU，无需管理员）
 
-除设置面板外，右键菜单还提供：控制栏 / 标题栏开关、主题色、最近播放、收藏（`Ctrl+D` 收藏当前文件）、窗口九宫格定位、显示器切换、媒体属性（`Ctrl+F1`）与关于面板（`F1`）。
+除设置面板外，右键菜单还提供：控制栏 / 标题栏开关、主题色、最近播放、收藏（`Ctrl+D` 收藏当前文件）、窗口九宫格定位、显示器切换、媒体属性（`Ctrl+F1`）与关于面板（`F1`）。解码方式与音频输出设备也在右键菜单中切换，并会持久化到配置。
 
-设置保存在 `%LOCALAPPDATA%\ZuraPlayer\config.ini`；播放位置按文件记录，关闭时与播放中定期保存。收藏与最近播放列表同样持久化。
+设置保存在 `%LOCALAPPDATA%\ZuraPlayer\config.ini`；播放位置按文件记录，关闭时与播放中定期保存。收藏与最近播放列表同样持久化。每个文件的时长与观看进度也会缓存（`duration|` / `progress|`），用于播放列表右侧的时长和百分比显示。解码方式（`hwdec=`）与音频设备（`audio_device=`）也会保存。
 
 播放列表也保存在同一个文件里：退出时写入，下次**无参数启动**时自动恢复；如果启动时传入了文件/文件夹，则以新内容为准。恢复时会跳过已经不存在的文件。
 
@@ -233,8 +253,10 @@ ZuraPlayer.exe --unregister
 - 属性面板（`Ctrl+F1`：路径 / 大小 / 分辨率 / 帧率 / 编码 / 码率 / 解码器）、关于面板（`F1`）
 - 收藏夹（`Ctrl+D`）、最近播放、主题色切换、控制栏 / 标题栏显示开关、窗口九宫格定位、多显示器切换
 - 视频调节（亮度 / 对比度 / 饱和度 / 伽马）、水平/垂直翻转、去隔行、锐化、降噪、声道选择（libmpv 后端）
+- 解码方式切换（自动 / D3D11VA 硬解 / 软件，切换后自动按原位置重载当前文件）、音频输出设备选择（mpv `audio-device-list`），并在控制栏显示当前解码器
 - 截图（F2，保存到 `图片\ZuraPlayer`）、字幕/音轨延迟调节、操作 toast 提示
 - 播放列表**右侧停靠**：挤压视频区域、可拖动分隔条调宽、开关与宽度持久化
+- **播放列表行信息**：每行显示总时长与观看百分比，底部一条细进度条；百分比对所有看过的文件持久化（旧版本只有续播点的文件会自动换算），看到 90% 以上再切集会被记为 100% 并清除续播点；未播放过的文件通过 Shell 属性（`System.Media.Duration`）在后台探测时长，不阻塞界面；行高压缩为 40 DIP，一屏能看到更多集数
 - **同系列自动入列**：打开/拖入单个文件时，自动收集同目录同系列（S01E01、S01E02…）并按名称自然排序
 - **拖放追加**：拖到右侧播放列表追加（去重），拖到视频区替换
 - 拖入文件夹默认只进播放列表，不自动弹出媒体库
@@ -248,6 +270,7 @@ ZuraPlayer.exe --unregister
 - OLE 拖出：`Ctrl` + 拖动播放列表项/媒体库卡片，可拖到资源管理器或其他应用
 - 播放记忆、设置持久化、文件关联、安装脚本
 - **播放列表持久化**：退出时保存，下次无参数启动自动恢复（自动过滤已不存在的文件）
+- 应用图标：圆角深色底 + 紫色播放键，16–256 多尺寸，嵌入 exe、任务栏与安装包；`scripts/make-icon.ps1` 可重新生成
 - HDR 检测 + 实验性 10-bit / PQ 输出路径
 - Per-Monitor V2 DPI、全屏、拖放、文件对话框、命令行多文件/文件夹
 

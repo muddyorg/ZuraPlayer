@@ -4,6 +4,9 @@ project(ZuraPlayer LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
+# Link the C/C++ runtime statically so the Release folder does not need the
+# VC++ 2015-2022 redistributable installed on the target machine.
+set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
 option(ZURA_WITH_MPV "Build with the libmpv backend (requires third_party/mpv)" OFF)
@@ -22,6 +25,7 @@ set(ZURA_SOURCES
     src/core/Config.cpp
     src/core/FileAssoc.cpp
     src/core/Thumbnail.cpp
+    src/core/MediaProbe.cpp
     src/core/DragSource.cpp
     src/core/Series.cpp
     src/ui/LibraryWindow.cpp
@@ -29,6 +33,11 @@ set(ZURA_SOURCES
 
 if(ZURA_WITH_MPV)
     list(APPEND ZURA_SOURCES src/player/MpvPlayer.cpp)
+endif()
+
+if(MSVC)
+    # Embeds the .ico into the executable so Explorer/taskbar pick it up.
+    list(APPEND ZURA_SOURCES assets/zuraplayer.rc)
 endif()
 
 add_executable(ZuraPlayer WIN32 ${ZURA_SOURCES})

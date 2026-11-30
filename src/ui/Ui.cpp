@@ -14,6 +14,9 @@ namespace {
 constexpr float kPad = 30.0f;
 constexpr float kBarHeight = 96.0f;
 constexpr float kRadius = 22.0f;
+// Playlist rows are intentionally compact: one text line plus a slim progress
+// bar leaves room for many episodes in the dock.
+constexpr float kPlaylistRowHeight = 40.0f;
 
 float textWidth(IDWriteFactory* factory, IDWriteTextFormat* format, const std::wstring& text) {
     ComPtr<IDWriteTextLayout> layout;
@@ -138,38 +141,58 @@ void Ui::layout(const UiState& s, D2D1_RECT_F bounds) {
     const float panelTop = bounds.top + (s.fullscreen ? 0.0f : m_titleBarHeight);
     m_playlistPanelRect = D2D1::RectF(m_contentRight, panelTop, bounds.right,
                                       bounds.bottom);
-    m_playlistContentTop = panelTop + 64.0f;
+    m_playlistContentTop = panelTop + 54.0f;
     m_playlistContentBottom = bounds.bottom - 16.0f;
 
-    // Settings card.
-    const float cardWidth = 480.0f;
-    const float cardHeight = 508.0f;
+    // Settings card: two columns. Subtitle style stays on the left; playback
+    // choices added later live on the right.
+    const float cardWidth = 700.0f;
+    const float cardHeight = 540.0f;
     const float cardCx = (bounds.left + bounds.right) * 0.5f;
     const float cardCy = (bounds.top + bounds.bottom) * 0.5f;
     m_settingsRect = D2D1::RectF(cardCx - cardWidth * 0.5f, cardCy - cardHeight * 0.5f,
                                  cardCx + cardWidth * 0.5f, cardCy + cardHeight * 0.5f);
 
-    const float right = m_settingsRect.right - 30.0f;
-    float rowY = m_settingsRect.top + 82.0f;
     const float rowHeight = 52.0f;
+    const float leftRight = cardCx - 20.0f;
+    const float rightRight = m_settingsRect.right - 30.0f;
+    const float rightLeft = rightRight - 200.0f;
 
-    m_settingsFontDown = D2D1::RectF(right - 150.0f, rowY + 10.0f, right - 118.0f,
+    float rowY = m_settingsRect.top + 82.0f;
+    m_settingsFontDown = D2D1::RectF(leftRight - 150.0f, rowY + 10.0f, leftRight - 118.0f,
                                      rowY + 42.0f);
-    m_settingsFontUp = D2D1::RectF(right - 48.0f, rowY + 10.0f, right - 16.0f, rowY + 42.0f);
+    m_settingsFontUp = D2D1::RectF(leftRight - 48.0f, rowY + 10.0f, leftRight - 16.0f,
+                                   rowY + 42.0f);
     rowY += rowHeight;
-    m_settingsFontFamily = D2D1::RectF(right - 170.0f, rowY + 8.0f, right, rowY + 44.0f);
+    m_settingsFontFamily = D2D1::RectF(leftRight - 170.0f, rowY + 8.0f, leftRight,
+                                       rowY + 44.0f);
     rowY += rowHeight;
-    m_settingsColor = D2D1::RectF(right - 46.0f, rowY + 10.0f, right - 20.0f, rowY + 36.0f);
+    m_settingsColor = D2D1::RectF(leftRight - 46.0f, rowY + 10.0f, leftRight - 20.0f,
+                                  rowY + 36.0f);
     rowY += rowHeight;
-    m_settingsBackground = D2D1::RectF(right - 56.0f, rowY + 11.0f, right, rowY + 39.0f);
+    m_settingsBackground = D2D1::RectF(leftRight - 56.0f, rowY + 11.0f, leftRight,
+                                       rowY + 39.0f);
     rowY += rowHeight;
-    m_settingsBorder = D2D1::RectF(right - 56.0f, rowY + 11.0f, right, rowY + 39.0f);
+    m_settingsBorder = D2D1::RectF(leftRight - 56.0f, rowY + 11.0f, leftRight, rowY + 39.0f);
     rowY += rowHeight;
-    m_settingsResume = D2D1::RectF(right - 56.0f, rowY + 11.0f, right, rowY + 39.0f);
+    m_settingsResume = D2D1::RectF(leftRight - 56.0f, rowY + 11.0f, leftRight, rowY + 39.0f);
     rowY += rowHeight;
-    m_settingsHdr = D2D1::RectF(right - 56.0f, rowY + 11.0f, right, rowY + 39.0f);
+    m_settingsHdr = D2D1::RectF(leftRight - 56.0f, rowY + 11.0f, leftRight, rowY + 39.0f);
     rowY += rowHeight;
-    m_settingsAssociation = D2D1::RectF(right - 136.0f, rowY + 6.0f, right, rowY + 44.0f);
+    m_settingsAssociation = D2D1::RectF(leftRight - 136.0f, rowY + 6.0f, leftRight,
+                                        rowY + 44.0f);
+
+    // Right column: playback pills, one row each.
+    float playY = m_settingsRect.top + 82.0f;
+    m_settingsDecoder = D2D1::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
+    playY += rowHeight;
+    m_settingsAudioDevice = D2D1::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
+    playY += rowHeight;
+    m_settingsAudioTrack = D2D1::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
+    playY += rowHeight;
+    m_settingsSubtitleTrack = D2D1::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
+    playY += rowHeight;
+    m_settingsChannel = D2D1::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
 
     m_settingsClose = D2D1::RectF(m_settingsRect.right - 52.0f, m_settingsRect.top + 16.0f,
                                   m_settingsRect.right - 16.0f, m_settingsRect.top + 52.0f);
@@ -422,13 +445,54 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
                        D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
     }
 
+    const float cardCenterX = (m_settingsRect.left + m_settingsRect.right) * 0.5f;
+    const float leftLabelRight = cardCenterX - 200.0f;
+    const float rightLeft = (m_settingsRect.right - 30.0f) - 200.0f;
+
     auto label = [&](const wchar_t* text, const D2D1_RECT_F& control) {
         ComPtr<ID2D1SolidColorBrush> brush;
         ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.86f * a), &brush);
         ctx->DrawTextW(text, (UINT32)wcslen(text), m_fmtBody.Get(),
-                       D2D1::RectF(m_settingsRect.left + 30.0f, control.top,
-                                   m_settingsRect.right - 190.0f, control.bottom),
+                       D2D1::RectF(m_settingsRect.left + 30.0f, control.top, leftLabelRight,
+                                   control.bottom),
                        brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                       DWRITE_MEASURING_MODE_NATURAL);
+    };
+
+    auto rightLabel = [&](const wchar_t* text, const D2D1_RECT_F& control) {
+        ComPtr<ID2D1SolidColorBrush> brush;
+        ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.86f * a), &brush);
+        ctx->DrawTextW(text, (UINT32)wcslen(text), m_fmtBody.Get(),
+                       D2D1::RectF(rightLeft - 120.0f, control.top, rightLeft - 12.0f,
+                                   control.bottom),
+                       brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                       DWRITE_MEASURING_MODE_NATURAL);
+    };
+
+    // Cycling value pill used by the playback column.
+    auto pill = [&](const D2D1_RECT_F& rect, const std::wstring& value,
+                    SettingsAction action) {
+        const bool hover = s.settingsHover == action;
+        ComPtr<ID2D1SolidColorBrush> background;
+        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.18f : 0.10f) * a),
+                                   &background);
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), background.Get());
+
+        ComPtr<ID2D1SolidColorBrush> text;
+        ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.92f * a), &text);
+        ctx->DrawTextW(value.c_str(), (UINT32)value.size(), m_fmtSmall.Get(),
+                       D2D1::RectF(rect.left + 10.0f, rect.top, rect.right - 28.0f,
+                                   rect.bottom),
+                       text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                       DWRITE_MEASURING_MODE_NATURAL);
+
+        // Combo-box affordance.
+        ComPtr<ID2D1SolidColorBrush> chevron;
+        ctx->CreateSolidColorBrush(theme::rgb(theme::textDim, 0.85f * a), &chevron);
+        ctx->DrawTextW(L"\uE70D", 1, m_fmtIconSmall.Get(),
+                       D2D1::RectF(rect.right - 24.0f, rect.top, rect.right - 6.0f,
+                                   rect.bottom),
+                       chevron.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE,
                        DWRITE_MEASURING_MODE_NATURAL);
     };
 
@@ -547,6 +611,50 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
                        brush.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE,
                        DWRITE_MEASURING_MODE_NATURAL);
     }
+
+    // Section header and the playback column on the right. The header starts
+    // clear of the vertical divider so the two never overlap.
+    ComPtr<ID2D1SolidColorBrush> section;
+    ctx->CreateSolidColorBrush(theme::rgb(theme::textDim, 0.85f * a), &section);
+    ctx->DrawTextW(L"播放", 2, m_fmtSmall.Get(),
+                   D2D1::RectF(cardCenterX + 16.0f, m_settingsRect.top + 56.0f,
+                               rightLeft - 12.0f, m_settingsRect.top + 80.0f),
+                   section.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                   DWRITE_MEASURING_MODE_NATURAL);
+
+    {
+        ComPtr<ID2D1SolidColorBrush> divider;
+        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.06f * a), &divider);
+        ctx->FillRectangle(D2D1::RectF(cardCenterX, m_settingsRect.top + 64.0f, cardCenterX + 1.0f,
+                                       m_settingsRect.bottom - 30.0f),
+                           divider.Get());
+    }
+
+    static const wchar_t* const kDecoderNames[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
+                                                   L"软件（CPU）"};
+    static const wchar_t* const kChannelNames[] = {L"立体声", L"仅左声道", L"仅右声道"};
+
+    rightLabel(L"解码方式", m_settingsDecoder);
+    pill(m_settingsDecoder, kDecoderNames[std::clamp(s.decoderMode, 0, 2)],
+         SettingsAction::Decoder);
+
+    rightLabel(L"音频设备", m_settingsAudioDevice);
+    pill(m_settingsAudioDevice,
+         s.audioDeviceLabel.empty() ? L"默认设备" : s.audioDeviceLabel,
+         SettingsAction::AudioDevice);
+
+    rightLabel(L"音轨", m_settingsAudioTrack);
+    pill(m_settingsAudioTrack, s.audioTrackLabel.empty() ? L"无" : s.audioTrackLabel,
+         SettingsAction::AudioTrack);
+
+    rightLabel(L"字幕轨道", m_settingsSubtitleTrack);
+    pill(m_settingsSubtitleTrack,
+         s.subtitleTrackLabel.empty() ? L"关闭" : s.subtitleTrackLabel,
+         SettingsAction::SubtitleTrack);
+
+    rightLabel(L"声道", m_settingsChannel);
+    pill(m_settingsChannel, kChannelNames[std::clamp(s.channelMode, 0, 2)],
+         SettingsAction::Channel);
 }
 
 void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
@@ -570,17 +678,17 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
     ComPtr<ID2D1SolidColorBrush> header;
     ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.92f * a), &header);
     ctx->DrawTextW(title.c_str(), (UINT32)title.size(), m_fmtHeader.Get(),
-                   D2D1::RectF(panel.left + 20.0f, panel.top + 14.0f, panel.right - 20.0f,
-                               panel.top + 52.0f),
+                   D2D1::RectF(panel.left + 20.0f, panel.top + 10.0f, panel.right - 20.0f,
+                               panel.top + 46.0f),
                    header.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
 
     ComPtr<ID2D1SolidColorBrush> divider;
     ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.08f * a), &divider);
-    ctx->FillRectangle(D2D1::RectF(panel.left + 16.0f, panel.top + 56.0f,
-                                   panel.right - 16.0f, panel.top + 57.0f),
+    ctx->FillRectangle(D2D1::RectF(panel.left + 16.0f, panel.top + 48.0f,
+                                   panel.right - 16.0f, panel.top + 49.0f),
                        divider.Get());
 
-    const float rowHeight = 52.0f;
+    const float rowHeight = kPlaylistRowHeight;
     const D2D1_RECT_F content = D2D1::RectF(panel.left, m_playlistContentTop, panel.right,
                                             m_playlistContentBottom);
     ctx->PushAxisAlignedClip(content, D2D1_ANTIALIAS_MODE_ALIASED);
@@ -624,9 +732,73 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
             theme::rgb(theme::text, (i == s.playlistIndex ? 0.98f : 0.78f) * a * rowAlpha),
             &text);
 
+        // Right column: duration and watched percentage, drawn as one
+        // right-aligned line so the name can use the remaining width.
+        const double duration =
+            i < int(s.playlistDurations.size()) ? s.playlistDurations[size_t(i)] : 0.0;
+        const float progress =
+            i < int(s.playlistProgress.size()) ? s.playlistProgress[size_t(i)] : -1.0f;
+
+        const float infoRight = row.right - 14.0f;
+        float infoLeft = infoRight;
+        if (duration > 0.5) {
+            std::wstring info = formatTime(duration);
+            std::wstring percent;
+            if (progress >= 0.0f) {
+                wchar_t buffer[32]{};
+                swprintf_s(buffer, 32, L"%d%%", int(progress * 100.0f + 0.5f));
+                percent = buffer;
+                info += L"  ";
+                info += percent;
+            }
+
+            const float infoWidth = textWidth(m_dwrite.Get(), m_fmtRight.Get(), info);
+            infoLeft = infoRight - infoWidth;
+
+            ComPtr<ID2D1SolidColorBrush> dim;
+            ctx->CreateSolidColorBrush(theme::rgb(theme::textDim, 0.82f * a * rowAlpha), &dim);
+            ctx->DrawTextW(info.c_str(), (UINT32)info.size(), m_fmtRight.Get(),
+                           D2D1::RectF(infoLeft, row.top, infoRight, row.bottom), dim.Get(),
+                           D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+
+            if (!percent.empty()) {
+                ComPtr<ID2D1SolidColorBrush> accent;
+                ctx->CreateSolidColorBrush(
+                    theme::rgb(progress > 0.01f ? m_accentHi : theme::textDim,
+                               0.92f * a * rowAlpha),
+                    &accent);
+                ctx->DrawTextW(percent.c_str(), (UINT32)percent.size(), m_fmtRight.Get(),
+                               D2D1::RectF(infoLeft, row.top, infoRight, row.bottom),
+                               accent.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                               DWRITE_MEASURING_MODE_NATURAL);
+            }
+
+            // Slim watched bar along the bottom edge of the row.
+            if (progress > 0.001f) {
+                const float barLeft = row.left + 16.0f;
+                const float barRight = row.right - 14.0f;
+                const float barTop = row.bottom - 5.0f;
+                ComPtr<ID2D1SolidColorBrush> track;
+                ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.06f * a * rowAlpha), &track);
+                ctx->FillRoundedRectangle(
+                    D2D1::RoundedRect(
+                        D2D1::RectF(barLeft, barTop, barRight, barTop + 2.0f), 1.0f, 1.0f),
+                    track.Get());
+
+                ComPtr<ID2D1SolidColorBrush> fill;
+                ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.62f * a * rowAlpha), &fill);
+                ctx->FillRoundedRectangle(
+                    D2D1::RoundedRect(D2D1::RectF(barLeft, barTop,
+                                                  barLeft + (barRight - barLeft) * progress,
+                                                  barTop + 2.0f),
+                                      1.0f, 1.0f),
+                    fill.Get());
+            }
+        }
+
         const std::wstring& name = s.playlist[size_t(i)];
         ctx->DrawTextW(name.c_str(), (UINT32)name.size(), m_fmtBody.Get(),
-                       D2D1::RectF(row.left + 16.0f, row.top, row.right - 12.0f, row.bottom),
+                       D2D1::RectF(row.left + 16.0f, row.top, infoLeft - 12.0f, row.bottom),
                        text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
     }
 
@@ -1056,19 +1228,19 @@ int Ui::playlistIndexAt(float x, float y) const {
 
     const float local = y - m_playlistContentTop + m_playlistScroll;
     if (local < 0.0f) return -1;
-    return int(local / 52.0f);
+    return int(local / kPlaylistRowHeight);
 }
 
 float Ui::playlistMaxScroll(int count) const {
     const float view = m_playlistContentBottom - m_playlistContentTop;
-    const float total = float(count) * 52.0f;
+    const float total = float(count) * kPlaylistRowHeight;
     return std::max(0.0f, total - view);
 }
 
 int Ui::playlistDropIndex(float y, int count) const {
     if (count <= 0) return -1;
     const float local = y - m_playlistContentTop + m_playlistScroll;
-    const int index = int(std::floor(local / 52.0f + 0.5f));
+    const int index = int(std::floor(local / kPlaylistRowHeight + 0.5f));
     return std::clamp(index, 0, count);
 }
 
@@ -1102,6 +1274,11 @@ SettingsAction Ui::settingsHit(float x, float y) const {
     if (inside(m_settingsResume, x, y)) return SettingsAction::Resume;
     if (inside(m_settingsHdr, x, y)) return SettingsAction::Hdr;
     if (inside(m_settingsAssociation, x, y)) return SettingsAction::Association;
+    if (inside(m_settingsDecoder, x, y)) return SettingsAction::Decoder;
+    if (inside(m_settingsAudioDevice, x, y)) return SettingsAction::AudioDevice;
+    if (inside(m_settingsAudioTrack, x, y)) return SettingsAction::AudioTrack;
+    if (inside(m_settingsSubtitleTrack, x, y)) return SettingsAction::SubtitleTrack;
+    if (inside(m_settingsChannel, x, y)) return SettingsAction::Channel;
     return SettingsAction::None;
 }
 
@@ -1109,6 +1286,23 @@ bool Ui::settingsContains(float x, float y) const {
     if (m_settingsAlpha < 0.05f) return false;
     return x >= m_settingsRect.left && x <= m_settingsRect.right &&
            y >= m_settingsRect.top && y <= m_settingsRect.bottom;
+}
+
+D2D1_RECT_F Ui::settingsControlRect(SettingsAction action) const {
+    switch (action) {
+        case SettingsAction::Decoder:
+            return m_settingsDecoder;
+        case SettingsAction::AudioDevice:
+            return m_settingsAudioDevice;
+        case SettingsAction::AudioTrack:
+            return m_settingsAudioTrack;
+        case SettingsAction::SubtitleTrack:
+            return m_settingsSubtitleTrack;
+        case SettingsAction::Channel:
+            return m_settingsChannel;
+        default:
+            return D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
+    }
 }
 
 void Ui::pushThumbnail(const std::wstring& path, int width, int height,
@@ -1251,6 +1445,10 @@ int Ui::contextItemAt(int level, float x, float y) const {
     return -1;
 }
 
+// Draw every level of the context menu and cache its geometry for hit testing.
+// Layout rules: level 0 appears at the click point, each submenu opens beside
+// its parent row (flipping left when it would leave the window), the whole
+// root shrinks its row height when needed to fit vertically.
 void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
     if (s.contextItems.empty()) return;
 
@@ -1274,6 +1472,8 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
     }
     const int panels = int(lists.size());
 
+    // Width grows with the longest label plus its trailing arrow / shortcut,
+    // capped so a single very long entry cannot push the menu off screen.
     auto panelWidth = [&](const std::vector<ContextMenuItem>& items) {
         float width = 210.0f;
         for (const auto& item : items) {
@@ -1300,6 +1500,8 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
         return height;
     };
 
+    // Shrink the row height when the whole menu would not fit vertically; the
+    // root menu is the tallest one, submenus keep the 32 DIP rhythm.
     auto itemHeightFor = [&](const std::vector<ContextMenuItem>& items) {
         int separators = 0;
         for (const auto& item : items) {
@@ -1386,6 +1588,10 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
             x = s.contextX;
             y = s.contextY;
         } else {
+            // Open to the right of the parent row; when that would cross the
+            // window edge, flip to the left side. In narrow windows the panels
+            // may overlap older levels, which is fine because the topmost
+            // level wins hit testing.
             const auto& parent = m_contextLevels[size_t(level - 1)];
             const int parentIndex = s.contextPath[size_t(level - 1)];
             if (parentIndex < 0 || parentIndex >= int(parent.items.size())) break;
@@ -1400,6 +1606,9 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
         const float maxX = std::max(minX, m_bounds.right - width - 2.0f);
         x = std::clamp(x, minX, maxX);
 
+        // Keep the panel fully inside the window. If it is taller than the
+        // client area the clamp collapses to the top edge and content is
+        // clipped at the bottom rather than jumping off screen.
         const float minY = m_bounds.top + 2.0f;
         const float maxY = std::max(minY, m_bounds.bottom - height - 2.0f);
         y = std::clamp(y, minY, maxY);
@@ -1435,6 +1644,9 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
     }
 }
 
+// Modal card used by both "属性" and "关于": dim the frame, then draw a
+// title, a label/value table and an optional footer hint. Width follows the
+// longest row so long paths do not get truncated unless they exceed the cap.
 void Ui::drawInfo(ID2D1DeviceContext* ctx, const UiState& s) {
     const float padding = 28.0f;
     const float rowHeight = 26.0f;

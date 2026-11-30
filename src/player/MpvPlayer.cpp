@@ -618,12 +618,15 @@ void MpvPlayer::setRotation(int degrees) {
     m_api->set_property(m_mpv, "video-rotate", MPV_FORMAT_INT64, &value);
 }
 
+// Advances exactly one frame while paused; while playing it behaves like a
+// single-step nudge and playback continues.
 void MpvPlayer::stepFrame() {
     if (!m_mpv) return;
     const char* args[] = {"frame-step", nullptr};
     m_api->command(m_mpv, args);
 }
 
+// deinterlace is a plain mpv flag; the decoder picks the best available method.
 void MpvPlayer::setDeinterlace(bool enabled) {
     if (!m_mpv) return;
     int flag = enabled ? 1 : 0;
@@ -663,6 +666,7 @@ void MpvPlayer::applyVideoFilters() {
     m_api->set_property_string(m_mpv, "vf", chain.c_str());
 }
 
+// mpv's equalizer properties are integer percentages around a neutral 0.
 void MpvPlayer::setVideoEqualizer(int brightness, int contrast, int saturation,
                                   int gamma) {
     if (!m_mpv) return;
@@ -675,6 +679,8 @@ void MpvPlayer::setVideoEqualizer(int brightness, int contrast, int saturation,
     }
 }
 
+// Channel isolation is done with a pan filter; clearing the chain restores
+// normal stereo mixdown.
 void MpvPlayer::setAudioChannelMode(AudioChannelMode mode) {
     if (!m_mpv) return;
 
@@ -692,6 +698,83 @@ void MpvPlayer::setAudioChannelMode(AudioChannelMode mode) {
     }
 }
 
+// hwdec is read when a file is loaded, so the App re-opens the current file
+// after changing this to make the switch immediate.
+void MpvPlayer::setHardwareDecoding(HwDecMode mode) {
+    if (!m_mpv) return;
+
+    const char* value = "auto-safe";
+    switch (mode) {
+        case HwDecMode::D3D11VA:
+            value = "d3d11va";
+            break;
+        case HwDecMode::Software:
+            value = "no";
+            break;
+        case HwDecMode::Auto:
+        default:
+            value = "auto-safe";
+            break;
+    }
+    m_api->set_property_string(m_mpv, "hwdec", value);
+}
+
+std::vector<AudioDeviceInfo> MpvPlayer::audioDevices() const {
+    std::vector<AudioDeviceInfo> devices;
+    if (!m_mpv) return devices;
+
+    // Mark the currently routed device so the menu can tick it.
+    std::wstring current;
+    char* currentName = nullptr;
+    if (m_api->get_property(m_mpv, "audio-device", MPV_FORMAT_STRING, &currentName) >= 0 &&
+        currentName) {
+        current = fromUtf8(currentName);
+        m_api->free_memory(currentName);
+    }
+
+    mpv_node root{};
+    if (m_api->get_property(m_mpv, "audio-device-list", MPV_FORMAT_NODE, &root) < 0) {
+        return devices;
+    }
+
+    if (root.format == MPV_FORMAT_NODE_ARRAY && root.u.list) {
+        for (int i = 0; i < root.u.list->num; ++i) {
+            const mpv_node& entry = root.u.list->values[i];
+            if (entry.format != MPV_FORMAT_NODE_MAP || !entry.u.list) continue;
+
+            AudioDeviceInfo info;
+            for (int j = 0; j < entry.u.list->num; ++j) {
+                const char* key = entry.u.list->keys ? entry.u.list->keys[j] : nullptr;
+                const mpv_node& value = entry.u.list->values[j];
+                if (!key || value.format != MPV_FORMAT_STRING || !value.u.string) continue;
+
+                if (std::strcmp(key, "name") == 0) {
+                    info.name = fromUtf8(value.u.string);
+                } else if (std::strcmp(key, "description") == 0) {
+                    info.description = fromUtf8(value.u.string);
+                }
+            }
+
+            if (info.name.empty()) continue;
+            if (info.description.empty()) info.description = info.name;
+            info.selected = info.name == current;
+            devices.push_back(std::move(info));
+        }
+    }
+
+    m_api->free_node_contents(&root);
+    return devices;
+}
+
+void MpvPlayer::setAudioDevice(const std::wstring& name) {
+    if (!m_mpv || name.empty()) return;
+    const std::string utf8 = toUtf8(name);
+    m_api->set_property_string(m_mpv, "audio-device", utf8.c_str());
+}
+
+// Query the properties the "属性" card needs. Every lookup is best-effort:
+// missing properties (no video track, live streams, ...) leave defaults and
+// the panel skips those rows.
 MediaInfo MpvPlayer::mediaInfo() const {
     MediaInfo info;
     if (!m_mpv) return info;

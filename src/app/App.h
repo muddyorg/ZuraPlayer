@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "core/Config.h"
+#include "core/MediaProbe.h"
 #include "core/Thumbnail.h"
 
 #include "gfx/Renderer.h"
@@ -85,41 +86,60 @@ private:
     void resetDelays();
     void showToast(const std::wstring& text);
     std::wstring speedLabel() const;
+    // Context menu: build the item tree for the current state, execute the
+    // action attached to a leaf, and walk the hovered submenu chain.
     void buildContextMenu(float x, float y);
     void handleContextAction(ContextAction action);
     void executeContextItem(const ContextMenuItem& item);
     const std::vector<ContextMenuItem>* contextListAt(int level) const;
 
     // PotPlayer-style extras.
+    // Favorites / recent lists are stored in Config and edited here.
     void addFavorite(const std::wstring& path);
     void pushRecent(const std::wstring& path);
+    void openRecentIndex(int index);
+    void openFavoriteIndex(int index);
+    // Modal info cards.
     void openMediaInfo();
     void openAbout();
+    // Chrome / skin.
     void toggleControlBar();
     void toggleTitleBar();
     void setAccentIndex(int index);
     void resetLayout();
+    // Window placement.
     void setWindowPosition(int preset);
     void moveToMonitor(int index);
     int currentMonitorIndex() const;
     void toggleFullscreenPlus();
+    // Picture / sound post-processing; backend may ignore these.
     void stepFrame();
     void setRotation(int degrees);
     void toggleFlip(bool horizontal);
     void toggleDeinterlace();
+    // property: 0 brightness, 1 contrast, 2 saturation, 3 gamma; delta 0 resets.
     void adjustEqualizer(int property, int delta);
     void resetEqualizer();
     void setAudioChannelMode(int mode);
     void toggleVideoFilter(int which);
+    // Decoder preference and audio output routing.
+    void setHardwareDecode(int index);
+    void reloadForDecoderChange();
+    void selectAudioDevice(int index);
+    // Anchors a popup menu under a settings pill.
+    void openSettingsDropdown(SettingsAction action);
+    // Persists progress before switching files; near-the-end counts as done.
+    // Returns true when the file was marked finished (resume should be skipped).
+    bool finalizeCurrentProgress();
+    // Subtitle / audio numeric tweaks.
     void setSubtitleFontSize(int delta);
     void setSubtitleDelaySeconds(double seconds);
     void setAudioDelaySeconds(double seconds);
     void adjustVolume(double delta);
     void setVolumePercent(double percent);
+    // Maintenance.
     void openConfigFolder();
     void resetAllSettings();
-    void openRecentIndex(int index);
-    void openFavoriteIndex(int index);
     void tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const;
     void tooltipForTitle(TitleButton button, std::wstring& label,
                          std::wstring& shortcut) const;
@@ -159,6 +179,8 @@ private:
 
     enum class Drag { None, Timeline, Volume, Playlist, External, Dock, Window };
     Drag m_drag = Drag::None;
+    // Set when a drag starts on a maximized title bar: restore only once the
+    // cursor actually moves, so a plain click does not un-maximize.
     bool m_restoreOnDrag = false;
 
     float m_idle = 0.0f;
@@ -195,6 +217,7 @@ private:
     double m_lastResumeSave = 0.0;
 
     ThumbnailLoader m_thumbnails;
+    MediaProbe m_mediaProbe;
     std::vector<std::wstring> m_library;
     bool m_libraryOpen = false;
     float m_libraryAlpha = 0.0f;
@@ -209,27 +232,37 @@ private:
     float m_contextX = 0.0f;
     float m_contextY = 0.0f;
     std::vector<ContextMenuItem> m_contextItems;
+    // Hovered index per menu level, shared with UiState::contextPath.
     std::vector<int> m_contextPath;
 
+    // Chrome visibility / skin, persisted in Config.
     bool m_showControlBar = true;
     bool m_showTitleBar = true;
     int m_accentIndex = 0;
+    // "全屏+" remembers the chrome state to restore when leaving fullscreen.
     bool m_plusFullscreen = false;
     bool m_savedPlusControls = true;
     bool m_savedPlusTitle = true;
 
+    // Modal info card ("属性" / "关于") content.
     bool m_infoOpen = false;
     std::wstring m_infoTitle;
     std::vector<std::pair<std::wstring, std::wstring>> m_infoRows;
     std::wstring m_infoHint;
 
+    // Post-processing state mirrored from the menu check marks.
     bool m_flipH = false;
     bool m_flipV = false;
     bool m_deinterlace = false;
     bool m_sharpen = false;
     bool m_denoise = false;
-    int m_audioChannels = 0;
+    int m_audioChannels = 0;            // AudioChannelMode
     int m_equalizer[4] = {0, 0, 0, 0};  // brightness, contrast, saturation, gamma
+
+    // Decoder preference (HwDecMode) and the audio devices shown in the menu.
+    int m_hwdecIndex = 0;
+    std::vector<AudioDeviceInfo> m_audioDevices;
+    std::wstring m_audioDeviceLabel;  // current output, for the settings card
 
     bool m_loopPlaylist = false;
     bool m_shuffle = false;

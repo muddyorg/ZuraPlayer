@@ -44,7 +44,8 @@ struct SubtitleStyle {
     unsigned color = 0xFFFFFF;  // RRGGBB
 };
 
-// Facts about the open file, for the "属性" panel.
+// Facts about the open file, for the "属性" panel. Backends fill in whatever
+// they can; unknown values stay at their defaults and the panel skips them.
 struct MediaInfo {
     int width = 0;
     int height = 0;
@@ -57,15 +58,31 @@ struct MediaInfo {
     std::wstring container;
 };
 
+// Channel isolation exposed by the "声音 → 声道" menu.
 enum class AudioChannelMode {
     Stereo,
     LeftOnly,
     RightOnly,
 };
 
+// Simple on/off video filters exposed by the "滤镜" menu.
 enum class VideoFilter {
     Sharpen,
     Denoise,
+};
+
+// Decoding preference exposed by "视频 → 解码方式".
+enum class HwDecMode {
+    Auto,      // let the backend pick a hardware decoder when possible
+    D3D11VA,   // force the D3D11VA hardware decoder
+    Software,  // disable hardware decoding
+};
+
+// One mpv audio output, as listed by "声音 → 音频设备".
+struct AudioDeviceInfo {
+    std::wstring name;         // backend handle, passed back to setAudioDevice
+    std::wstring description;  // human readable label
+    bool selected = false;
 };
 
 class IPlayer {
@@ -114,12 +131,17 @@ public:
 
     // Post-processing / picture controls. Backends without support keep the
     // defaults (no-op) so the UI can stay backend-agnostic.
+    //
+    // advance: step exactly one decoded frame while paused.
     virtual void stepFrame() {}
+    // deinterlace: let the decoder/tuner remove combing from interlaced sources.
     virtual void setDeinterlace(bool enabled) { (void)enabled; }
+    // flip: mirror the picture on either axis.
     virtual void setVideoFlip(bool horizontal, bool vertical) {
         (void)horizontal;
         (void)vertical;
     }
+    // equalizer: each component is -100..100, 0 is neutral.
     virtual void setVideoEqualizer(int brightness, int contrast, int saturation,
                                    int gamma) {
         (void)brightness;
@@ -133,6 +155,13 @@ public:
         (void)enabled;
     }
 
+    // Decoder preference and audio output device. Changing the decoder takes
+    // effect on the next file (the App reloads the current one to apply it).
+    virtual void setHardwareDecoding(HwDecMode mode) { (void)mode; }
+    virtual std::vector<AudioDeviceInfo> audioDevices() const { return {}; }
+    virtual void setAudioDevice(const std::wstring& name) { (void)name; }
+
+    // File facts for the "属性" panel; empty/incomplete is fine.
     [[nodiscard]] virtual MediaInfo mediaInfo() const { return {}; }
 
     // Human readable backend name for the "关于" panel.

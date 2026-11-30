@@ -1,0 +1,4 @@
+#include <windows.h>
+
+// Application icon. ID 101 is referenced from App::init().
+101 ICON "zuraplayer.ico"

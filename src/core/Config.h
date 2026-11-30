@@ -22,6 +22,15 @@ public:
     void setResumePosition(const std::wstring& path, double seconds);
     void clearResume(const std::wstring& path);
 
+    // Media facts used by the playlist (duration + last watched position).
+    // Kept separate from resume so a finished episode still shows 100% while
+    // not resuming at the very end.
+    [[nodiscard]] double fileDuration(const std::wstring& path) const;
+    void setFileDuration(const std::wstring& path, double seconds);
+    [[nodiscard]] double fileProgress(const std::wstring& path) const;
+    void setFileProgress(const std::wstring& path, double seconds);
+
+    // Preferences (everything except the saved playlist).
     int subtitleFontSize = 44;
     bool subtitleBackground = true;
     bool subtitleBorder = true;
@@ -35,7 +44,13 @@ public:
     bool showControlBar = true;
     bool showTitleBar = true;
     int accent = 0;
+    // 0 = auto (hardware first), 1 = force D3D11VA, 2 = software.
+    int hardwareDecoding = 0;
+    // mpv audio-device handle; empty means the backend default.
+    std::wstring audioDevice;
 
+    // Playlist, favorites and recent files. `playlistIndex` selects the item to
+    // restore on the next parameter-less start.
     std::vector<std::wstring> playlist;
     int playlistIndex = -1;
     std::vector<std::wstring> favorites;
@@ -49,5 +64,7 @@ private:
 
     std::wstring m_path;
     std::vector<std::pair<std::wstring, double>> m_resume;
+    std::vector<std::pair<std::wstring, double>> m_durations;
+    std::vector<std::pair<std::wstring, double>> m_progress;
     bool m_loaded = false;
 };
