@@ -10,11 +10,9 @@
 
 #include "core/Config.h"
 #include "core/MediaProbe.h"
-#include "core/Thumbnail.h"
 
 #include "gfx/Renderer.h"
 #include "player/IPlayer.h"
-#include "ui/LibraryWindow.h"
 #include "ui/Ui.h"
 
 class App {
@@ -49,9 +47,6 @@ private:
     void prevTrack();
     void togglePlaylist();
     void toggleSettings();
-    void toggleLibrary();
-    void openLibrary(const std::vector<std::wstring>& files);
-    void updateThumbnails();
     void handleSettingsAction(SettingsAction action);
     void openFileDialog();
     void openFolderDialog();
@@ -133,6 +128,7 @@ private:
     bool finalizeCurrentProgress();
     // Subtitle / audio numeric tweaks.
     void setSubtitleFontSize(int delta);
+    void setSubtitleFont(int index);
     void setSubtitleDelaySeconds(double seconds);
     void setAudioDelaySeconds(double seconds);
     void adjustVolume(double delta);
@@ -165,12 +161,13 @@ private:
     HWND m_hwnd{};
     Renderer m_renderer;
     Ui m_ui;
-    LibraryWindow m_libraryWindow;
     std::unique_ptr<IPlayer> m_player;
 
     float m_dpi = 96.0f;
     UiState m_state;
     D2D1_POINT_2F m_mouseDip{};
+    int m_lastMouseX = INT_MIN;
+    int m_lastMouseY = INT_MIN;
 
     bool m_running = true;
     bool m_fullscreen = false;
@@ -185,6 +182,9 @@ private:
 
     float m_idle = 0.0f;
     float m_controlsAlpha = 1.0f;
+    // Grace period after leaving a control so hover/visibility does not flap
+    // when the cursor straddles a button edge.
+    float m_hoverRelease = 0.0f;
     float m_elapsed = 0.0f;
     bool m_subtitlesVisible = true;
 
@@ -216,12 +216,7 @@ private:
     std::wstring m_currentPath;
     double m_lastResumeSave = 0.0;
 
-    ThumbnailLoader m_thumbnails;
     MediaProbe m_mediaProbe;
-    std::vector<std::wstring> m_library;
-    bool m_libraryOpen = false;
-    float m_libraryAlpha = 0.0f;
-    float m_libraryScroll = 0.0f;
 
     bool m_menuOpen = false;
     int m_menuIndex = -1;

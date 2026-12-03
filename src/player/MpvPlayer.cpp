@@ -219,7 +219,7 @@ bool MpvPlayer::initialize(void* d3dDevice) {
     m_api->set_option_string(m_mpv, "osd-level", "0");
     m_api->set_option_string(m_mpv, "sub-auto", "fuzzy");
     m_api->set_option_string(m_mpv, "sub-visibility", "yes");
-    m_api->set_option_string(m_mpv, "sub-ass-override", "scale");
+    m_api->set_option_string(m_mpv, "sub-ass-override", "force");
     m_api->set_option_string(m_mpv, "tone-mapping", "auto");
     m_api->set_option_string(m_mpv, "hdr-compute-peak", "yes");
     m_api->set_option_string(m_mpv, "audio-client-name", "ZuraPlayer");
@@ -332,6 +332,7 @@ void MpvPlayer::stop() {
     m_frameWidth = 0;
     m_frameHeight = 0;
     m_frameDirty = false;
+    m_forceRender = false;
 }
 
 void MpvPlayer::seek(double seconds) {
@@ -480,7 +481,7 @@ void MpvPlayer::updateVideoD3D11() {
     }
 
     const uint64_t flags = m_api->render_update(m_renderCtx);
-    if (!resized && !(flags & MPV_RENDER_UPDATE_FRAME)) return;
+    if (!resized && !m_forceRender && !(flags & MPV_RENDER_UPDATE_FRAME)) return;
 
     mpv_d3d11_fbo fbo{m_texture.Get()};
     mpv_render_param params[] = {
@@ -493,6 +494,7 @@ void MpvPlayer::updateVideoD3D11() {
             m_api->render_report_swap(m_renderCtx);
         }
         m_frameDirty = true;
+        m_forceRender = false;
     }
 }
 
@@ -511,7 +513,7 @@ void MpvPlayer::updateVideoSoftware() {
     }
 
     const uint64_t flags = m_api->render_update(m_renderCtx);
-    if (!resized && !(flags & MPV_RENDER_UPDATE_FRAME)) return;
+    if (!resized && !m_forceRender && !(flags & MPV_RENDER_UPDATE_FRAME)) return;
 
     int size[2] = {m_frameWidth, m_frameHeight};
     size_t stride = size_t(m_frameWidth) * 4;
@@ -528,6 +530,7 @@ void MpvPlayer::updateVideoSoftware() {
             m_api->render_report_swap(m_renderCtx);
         }
         m_frameDirty = true;
+        m_forceRender = false;
     }
 }
 
@@ -567,6 +570,7 @@ void MpvPlayer::selectAudioTrack(int id) {
 
 void MpvPlayer::selectSubtitleTrack(int id) {
     if (!m_mpv) return;
+    m_forceRender = true;
     if (id < 0) {
         m_api->set_property_string(m_mpv, "sid", "no");
         return;
@@ -586,6 +590,7 @@ void MpvPlayer::setSubtitleVisible(bool visible) {
     if (!m_mpv) return;
     int flag = visible ? 1 : 0;
     m_api->set_property(m_mpv, "sub-visibility", MPV_FORMAT_FLAG, &flag);
+    m_forceRender = true;
 }
 
 bool MpvPlayer::screenshot(const std::wstring& path) {
@@ -831,8 +836,42 @@ void MpvPlayer::setOutputFormat(int dxgiFormat) {    const DXGI_FORMAT format = 
     }
 }
 
+void MpvPlayer::reloadSubtitleTrack() {
+    if (!m_mpv || !m_api || !m_api->get_property) return;
+
+    char* sidStr = nullptr;
+    if (m_api->get_property(m_mpv, "sid", MPV_FORMAT_STRING, &sidStr) < 0 || !sidStr) {
+        return;
+    }
+    const std::string sid = sidStr;
+    m_api->free_memory(sidStr);
+
+    if (sid == "no" || sid.empty()) return;
+
+    int64_t id = -1;
+    try {
+        id = std::stoll(sid);
+    } catch (...) {
+        return;
+    }
+    if (id < 0) return;
+
+    // External tracks: sub-reload unloads and re-adds the track.
+    if (m_api->command) {
+        const char* reload[] = {"sub-reload", nullptr};
+        m_api->command(m_mpv, reload);
+    }
+
+    // Embedded tracks ignore sub-reload; re-selecting the track rebuilds the
+    // libass session so the new style options are picked up immediately.
+    m_api->set_property_string(m_mpv, "sid", "no");
+    m_api->set_property(m_mpv, "sid", MPV_FORMAT_INT64, &id);
+}
+
 void MpvPlayer::setSubtitleStyle(const SubtitleStyle& style) {
     if (!m_mpv) return;
+
+    m_forceRender = true;
 
     const std::string size = std::to_string(std::clamp(style.fontSize, 20, 96));
     m_api->set_property_string(m_mpv, "sub-font-size", size.c_str());
@@ -848,6 +887,10 @@ void MpvPlayer::setSubtitleStyle(const SubtitleStyle& style) {
     char color[16]{};
     snprintf(color, sizeof(color), "#%06X", style.color & 0xFFFFFFu);
     m_api->set_property_string(m_mpv, "sub-color", color);
+
+    // Re-selecting the current track rebuilds the libass session; otherwise the
+    // already-displayed subtitles keep the old style until the track reloads.
+    reloadSubtitleTrack();
 }
 
 PlayerSnapshot MpvPlayer::snapshot() const {

@@ -11,12 +11,12 @@
 
 namespace {
 
-constexpr float kPad = 30.0f;
+constexpr float kPad = theme::padXxl;
 constexpr float kBarHeight = 96.0f;
 constexpr float kRadius = 22.0f;
-// Playlist rows are intentionally compact: one text line plus a slim progress
-// bar leaves room for many episodes in the dock.
-constexpr float kPlaylistRowHeight = 40.0f;
+// Playlist rows are intentionally compact: a single text line with the
+// watched percentage on the right leaves room for many episodes in the dock.
+constexpr float kPlaylistRowHeight = 32.0f;
 
 float textWidth(IDWriteFactory* factory, IDWriteTextFormat* format, const std::wstring& text) {
     ComPtr<IDWriteTextLayout> layout;
@@ -60,14 +60,17 @@ void Ui::init(IDWriteFactory* dwrite) {
     };
 
     const wchar_t* ui = L"Microsoft YaHei UI";
-    make(ui, DWRITE_FONT_WEIGHT_NORMAL, 13.5f, DWRITE_TEXT_ALIGNMENT_LEADING, m_fmtBody);
-    make(ui, DWRITE_FONT_WEIGHT_NORMAL, 13.0f, DWRITE_TEXT_ALIGNMENT_LEADING, m_fmtSmall);
-    make(L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL, 19.0f, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtIcon);
-    make(L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL, 14.0f, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtIconSmall);
-    make(ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, 34.0f, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtTitle);
-    make(ui, DWRITE_FONT_WEIGHT_NORMAL, 15.0f, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtHint);
-    make(ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, 15.0f, DWRITE_TEXT_ALIGNMENT_LEADING, m_fmtHeader);
-    make(ui, DWRITE_FONT_WEIGHT_NORMAL, 12.5f, DWRITE_TEXT_ALIGNMENT_TRAILING, m_fmtRight);
+    make(ui, DWRITE_FONT_WEIGHT_NORMAL, theme::fsBody, DWRITE_TEXT_ALIGNMENT_LEADING, m_fmtBody);
+    make(ui, DWRITE_FONT_WEIGHT_NORMAL, theme::fsSmall, DWRITE_TEXT_ALIGNMENT_LEADING, m_fmtSmall);
+    make(L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL, theme::fsIcon, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtIcon);
+    make(L"Segoe MDL2 Assets", DWRITE_FONT_WEIGHT_NORMAL, theme::fsIconSmall, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtIconSmall);
+    make(ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::fsTitle, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtTitle);
+    make(L"Palatino Linotype", DWRITE_FONT_WEIGHT_BOLD, theme::fsBrand,
+         DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtBrand);
+    make(ui, DWRITE_FONT_WEIGHT_NORMAL, theme::fsHero, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtHero);
+    make(ui, DWRITE_FONT_WEIGHT_NORMAL, theme::fsHint, DWRITE_TEXT_ALIGNMENT_CENTER, m_fmtHint);
+    make(ui, DWRITE_FONT_WEIGHT_SEMI_BOLD, theme::fsHeader, DWRITE_TEXT_ALIGNMENT_LEADING, m_fmtHeader);
+    make(ui, DWRITE_FONT_WEIGHT_NORMAL, theme::fsCaption, DWRITE_TEXT_ALIGNMENT_TRAILING, m_fmtRight);
 }
 
 void Ui::layout(const UiState& s, D2D1_RECT_F bounds) {
@@ -79,16 +82,22 @@ void Ui::layout(const UiState& s, D2D1_RECT_F bounds) {
     const float h = bounds.bottom - bounds.top;
 
     m_titleBarHeight = s.showTitleBar ? 36.0f : 0.0f;
-    const float buttonWidth = 46.0f;
-    float bx = bounds.right;
-    m_titleCloseRect =
-        D2D1::RectF(bx - buttonWidth, bounds.top, bx, bounds.top + m_titleBarHeight);
-    bx -= buttonWidth;
-    m_titleMaxRect =
-        D2D1::RectF(bx - buttonWidth, bounds.top, bx, bounds.top + m_titleBarHeight);
-    bx -= buttonWidth;
-    m_titleMinRect =
-        D2D1::RectF(bx - buttonWidth, bounds.top, bx, bounds.top + m_titleBarHeight);
+    // Compact inset caption buttons: small rounded squares centered in the bar
+    // instead of full-height edge strips.
+    const float btnW = 30.0f;
+    const float btnH = 26.0f;
+    const float btnGap = 6.0f;
+    const float btnRightPad = 8.0f;
+    const float btnY = bounds.top + (m_titleBarHeight - btnH) * 0.5f;
+    auto captionRect = [&](float cx) {
+        return D2D1::RectF(cx - btnW * 0.5f, btnY, cx + btnW * 0.5f, btnY + btnH);
+    };
+    float closeCx = bounds.right - btnRightPad - btnW * 0.5f;
+    float maxCx = closeCx - btnW - btnGap;
+    float minCx = maxCx - btnW - btnGap;
+    m_titleCloseRect = captionRect(closeCx);
+    m_titleMaxRect = captionRect(maxCx);
+    m_titleMinRect = captionRect(minCx);
 
     const float maxDock = (bounds.right - bounds.left) * 0.45f;
     const float dock = std::min({s.dockWidth, maxDock, 420.0f});
@@ -146,8 +155,8 @@ void Ui::layout(const UiState& s, D2D1_RECT_F bounds) {
 
     // Settings card: two columns. Subtitle style stays on the left; playback
     // choices added later live on the right.
-    const float cardWidth = 700.0f;
-    const float cardHeight = 540.0f;
+    const float cardWidth = std::min(700.0f, w - 2.0f * theme::padXxl);
+    const float cardHeight = std::min(540.0f, h - 2.0f * theme::padXxl);
     const float cardCx = (bounds.left + bounds.right) * 0.5f;
     const float cardCy = (bounds.top + bounds.bottom) * 0.5f;
     m_settingsRect = D2D1::RectF(cardCx - cardWidth * 0.5f, cardCy - cardHeight * 0.5f,
@@ -197,18 +206,6 @@ void Ui::layout(const UiState& s, D2D1_RECT_F bounds) {
     m_settingsClose = D2D1::RectF(m_settingsRect.right - 52.0f, m_settingsRect.top + 16.0f,
                                   m_settingsRect.right - 16.0f, m_settingsRect.top + 52.0f);
 
-    // Media library grid.
-    m_libraryTop = (s.fullscreen ? 0.0f : m_titleBarHeight) + 68.0f;
-    m_libraryBottom = m_barTop - 16.0f;
-    m_libraryMargin = 40.0f;
-    m_libraryGap = 20.0f;
-    m_libraryCardWidth = 240.0f;
-    m_libraryCardHeight = m_libraryCardWidth * 9.0f / 16.0f + 46.0f;
-    const float usable =
-        (bounds.right - bounds.left) - 2.0f * m_libraryMargin + m_libraryGap;
-    m_libraryColumns =
-        std::max(1, int(usable / (m_libraryCardWidth + m_libraryGap)));
-
     // Context menu.
     const float menuWidth = 200.0f;
     const float itemHeight = 36.0f;
@@ -257,8 +254,8 @@ void Ui::drawBackdrop(ID2D1DeviceContext* ctx, const UiState& s, D2D1_RECT_F bou
     const float viewWidth = std::max(0.0f, w - s.dockWidth);
 
     D2D1_GRADIENT_STOP stops[2] = {
-        {0.0f, theme::rgb(0x15171F)},
-        {1.0f, theme::rgb(0x08090C)},
+        {0.0f, theme::rgb(theme::bgTop)},
+        {1.0f, theme::rgb(theme::bgBottom)},
     };
     ComPtr<ID2D1GradientStopCollection> collection;
     ctx->CreateGradientStopCollection(stops, 2, &collection);
@@ -298,14 +295,15 @@ void Ui::drawBackdrop(ID2D1DeviceContext* ctx, const UiState& s, D2D1_RECT_F bou
         const wchar_t* wordmark = L"ZuraPlayer";
         D2D1_RECT_F titleRect = D2D1::RectF(0.0f, h * 0.42f - 46.0f, viewWidth,
                                             h * 0.42f + 34.0f);
-        ctx->DrawTextW(wordmark, (UINT32)wcslen(wordmark), m_fmtTitle.Get(), titleRect,
+        ctx->DrawTextW(wordmark, (UINT32)wcslen(wordmark), m_fmtBrand.Get(), titleRect,
                        brush.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
 
         brush->SetColor(theme::rgb(theme::textDim, 0.95f));
-        const wchar_t* hint = L"拖入视频文件，或按 O 打开";
-        D2D1_RECT_F hintRect = D2D1::RectF(0.0f, h * 0.42f + 34.0f, viewWidth,
-                                           h * 0.42f + 72.0f);
-        ctx->DrawTextW(hint, (UINT32)wcslen(hint), m_fmtHint.Get(), hintRect,
+        const wchar_t* hint = L"桂じゃない、ヅラだァァァ！！";
+        D2D1_RECT_F hintRect = D2D1::RectF(theme::padXxl, h * 0.42f + 36.0f,
+                                           viewWidth - theme::padXxl,
+                                           h * 0.42f + 82.0f);
+        ctx->DrawTextW(hint, (UINT32)wcslen(hint), m_fmtHero.Get(), hintRect,
                        brush.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
     } else if (!s.title.empty()) {
         brush->SetColor(theme::rgb(theme::text, 0.90f));
@@ -323,15 +321,10 @@ void Ui::draw(ID2D1DeviceContext* ctx, const UiState& s, D2D1_RECT_F bounds) {
     m_playlistAlpha = std::clamp(s.playlistAlpha, 0.0f, 1.0f);
     m_playlistScroll = s.playlistScroll;
     m_settingsAlpha = std::clamp(s.settingsAlpha, 0.0f, 1.0f);
-    m_libraryAlpha = std::clamp(s.libraryAlpha, 0.0f, 1.0f);
-    m_libraryScroll = s.libraryScroll;
     layout(s, bounds);
 
     if (m_playlistAlpha > 0.01f) {
         drawPlaylist(ctx, s);
-    }
-    if (m_libraryAlpha > 0.01f) {
-        drawLibrary(ctx, s);
     }
     if (m_alpha > 0.01f && s.showControlBar) {
         drawBar(ctx, s);
@@ -360,8 +353,8 @@ void Ui::drawTitleBar(ID2D1DeviceContext* ctx, const UiState& s) {
     const float h = m_titleBarHeight;
 
     D2D1_GRADIENT_STOP stops[2] = {
-        {0.0f, theme::rgb(0x07080B, 0.78f)},
-        {1.0f, theme::rgb(0x07080B, 0.0f)},
+        {0.0f, theme::rgb(theme::bgDeep, 0.78f)},
+        {1.0f, theme::rgb(theme::bgDeep, 0.0f)},
     };
     ComPtr<ID2D1GradientStopCollection> collection;
     ctx->CreateGradientStopCollection(stops, 2, &collection);
@@ -372,31 +365,56 @@ void Ui::drawTitleBar(ID2D1DeviceContext* ctx, const UiState& s) {
         collection.Get(), &scrim);
     ctx->FillRectangle(D2D1::RectF(0.0f, 0.0f, w, h), scrim.Get());
 
-    std::wstring title = L"ZuraPlayer";
-    if (s.hasMedia && !s.title.empty()) {
-        title += L"   ·   ";
-        title += s.title;
+    // App icon mark, aligned with the title baseline. Dark tile with an accent
+    // play glyph, matching the taskbar/executable icon.
+    const float mark = 18.0f;
+    const float markX = theme::padLg;
+    const float markY = (h - mark) * 0.5f;
+    const D2D1_RECT_F markRect =
+        D2D1::RectF(markX, markY, markX + mark, markY + mark);
+    {
+        ComPtr<ID2D1SolidColorBrush> tile;
+        ctx->CreateSolidColorBrush(theme::rgb(theme::panel, 0.95f), &tile);
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(markRect, theme::rSm, theme::rSm),
+                                  tile.Get());
+
+        ComPtr<ID2D1SolidColorBrush> tileBorder;
+        ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.55f * m_alpha), &tileBorder);
+        ctx->DrawRoundedRectangle(D2D1::RoundedRect(markRect, theme::rSm, theme::rSm),
+                                  tileBorder.Get(), 1.0f);
+
+        ComPtr<ID2D1SolidColorBrush> markGlyph;
+        ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.96f), &markGlyph);
+        ctx->DrawTextW(L"\uE768", 1, m_fmtIconSmall.Get(), markRect,
+                       markGlyph.Get(), D2D1_DRAW_TEXT_OPTIONS_NONE,
+                       DWRITE_MEASURING_MODE_NATURAL);
     }
+
+    const std::wstring title =
+        (s.hasMedia && !s.title.empty()) ? s.title : L"ZuraPlayer";
 
     ComPtr<ID2D1SolidColorBrush> text;
     ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.82f), &text);
     ctx->DrawTextW(title.c_str(), (UINT32)title.size(), m_fmtSmall.Get(),
-                   D2D1::RectF(16.0f, 0.0f, m_titleMinRect.left - 12.0f, h), text.Get(),
-                   D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+                   D2D1::RectF(markX + mark + theme::gapMd, 0.0f,
+                               m_titleMinRect.left - theme::padLg, h),
+                   text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                   DWRITE_MEASURING_MODE_NATURAL);
 
     auto drawButton = [&](const D2D1_RECT_F& rect, const wchar_t* glyph, float hover,
                           bool close) {
         if (hover > 0.01f) {
             ComPtr<ID2D1SolidColorBrush> background;
             ctx->CreateSolidColorBrush(
-                close ? theme::rgb(0xE81123, hover) : theme::rgb(0xFFFFFF, 0.12f * hover),
+                close ? theme::rgb(theme::danger, hover) : theme::border(0.12f * hover),
                 &background);
-            ctx->FillRectangle(rect, background.Get());
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm),
+                                      background.Get());
         }
 
         ComPtr<ID2D1SolidColorBrush> icon;
         ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.72f + 0.28f * hover), &icon);
-        ctx->DrawTextW(glyph, 1, m_fmtIcon.Get(), rect, icon.Get(),
+        ctx->DrawTextW(glyph, 1, m_fmtIconSmall.Get(), rect, icon.Get(),
                        D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
     };
 
@@ -409,16 +427,16 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
     const float a = m_settingsAlpha;
 
     ComPtr<ID2D1SolidColorBrush> dim;
-    ctx->CreateSolidColorBrush(theme::rgb(0x000000, 0.45f * a), &dim);
+    ctx->CreateSolidColorBrush(theme::overlay(0.45f * a), &dim);
     ctx->FillRectangle(m_bounds, dim.Get());
 
     ComPtr<ID2D1SolidColorBrush> card;
-    ctx->CreateSolidColorBrush(theme::rgb(0x12141B, 0.98f * a), &card);
-    ctx->FillRoundedRectangle(D2D1::RoundedRect(m_settingsRect, 16.0f, 16.0f), card.Get());
+    ctx->CreateSolidColorBrush(theme::rgb(theme::card, 0.98f * a), &card);
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(m_settingsRect, theme::rLg, theme::rLg), card.Get());
 
     ComPtr<ID2D1SolidColorBrush> border;
-    ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.08f * a), &border);
-    ctx->DrawRoundedRectangle(D2D1::RoundedRect(m_settingsRect, 16.0f, 16.0f), border.Get(),
+    ctx->CreateSolidColorBrush(theme::border(0.08f * a), &border);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(m_settingsRect, theme::rLg, theme::rLg), border.Get(),
                               1.0f);
 
     ComPtr<ID2D1SolidColorBrush> title;
@@ -432,7 +450,7 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
         const bool hover = s.settingsHover == SettingsAction::Close;
         if (hover) {
             ComPtr<ID2D1SolidColorBrush> halo;
-            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.10f * a), &halo);
+            ctx->CreateSolidColorBrush(theme::border(0.10f * a), &halo);
             ctx->FillEllipse(D2D1::Ellipse(D2D1::Point2F(
                                                (m_settingsClose.left + m_settingsClose.right) * 0.5f,
                                                (m_settingsClose.top + m_settingsClose.bottom) * 0.5f),
@@ -463,7 +481,7 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
         ComPtr<ID2D1SolidColorBrush> brush;
         ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.86f * a), &brush);
         ctx->DrawTextW(text, (UINT32)wcslen(text), m_fmtBody.Get(),
-                       D2D1::RectF(rightLeft - 120.0f, control.top, rightLeft - 12.0f,
+                       D2D1::RectF(cardCenterX + 16.0f, control.top, rightLeft - 12.0f,
                                    control.bottom),
                        brush.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
                        DWRITE_MEASURING_MODE_NATURAL);
@@ -474,9 +492,11 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
                     SettingsAction action) {
         const bool hover = s.settingsHover == action;
         ComPtr<ID2D1SolidColorBrush> background;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.18f : 0.10f) * a),
-                                   &background);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), background.Get());
+        const float f = s.settingsHoverF;
+        ctx->CreateSolidColorBrush(
+            theme::rgb(0xFFFFFF, (hover ? theme::kHoverStrongAlpha : theme::kHoverAlpha) * f * a),
+            &background);
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), background.Get());
 
         ComPtr<ID2D1SolidColorBrush> text;
         ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.92f * a), &text);
@@ -503,7 +523,7 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
             on ? theme::rgb(m_accent, 0.88f * a)
                : theme::rgb(0xFFFFFF, (hover ? 0.24f : 0.14f) * a),
             &track);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 14.0f, 14.0f), track.Get());
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rPill, theme::rPill), track.Get());
 
         const float knobX = on ? rect.right - 15.0f : rect.left + 15.0f;
         const float knobY = (rect.top + rect.bottom) * 0.5f;
@@ -519,9 +539,9 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
                           SettingsAction action) {
             const bool hover = s.settingsHover == action;
             ComPtr<ID2D1SolidColorBrush> background;
-            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.20f : 0.10f) * a),
+            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.20f : 0.10f) * s.settingsHoverF * a),
                                        &background);
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 8.0f, 8.0f), background.Get());
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), background.Get());
 
             ComPtr<ID2D1SolidColorBrush> text;
             ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.95f * a), &text);
@@ -543,20 +563,7 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
     }
 
     label(L"字幕字体", m_settingsFontFamily);
-    {
-        const bool hover = s.settingsHover == SettingsAction::FontFamily;
-        ComPtr<ID2D1SolidColorBrush> background;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.18f : 0.10f) * a),
-                                   &background);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(m_settingsFontFamily, 8.0f, 8.0f),
-                                  background.Get());
-
-        ComPtr<ID2D1SolidColorBrush> text;
-        ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.92f * a), &text);
-        ctx->DrawTextW(s.subFont.c_str(), (UINT32)s.subFont.size(), m_fmtHint.Get(),
-                       m_settingsFontFamily, text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                       DWRITE_MEASURING_MODE_NATURAL);
-    }
+    pill(m_settingsFontFamily, s.subFont, SettingsAction::FontFamily);
 
     label(L"字幕颜色", m_settingsColor);
     {
@@ -599,9 +606,9 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
     {
         const bool hover = s.settingsHover == SettingsAction::Association;
         ComPtr<ID2D1SolidColorBrush> background;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.18f : 0.10f) * a),
+        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.18f : 0.10f) * s.settingsHoverF * a),
                                    &background);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(m_settingsAssociation, 8.0f, 8.0f),
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(m_settingsAssociation, theme::rSm, theme::rSm),
                                   background.Get());
 
         const wchar_t* text = s.associationRegistered ? L"取消注册" : L"注册";
@@ -624,7 +631,7 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
 
     {
         ComPtr<ID2D1SolidColorBrush> divider;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.06f * a), &divider);
+        ctx->CreateSolidColorBrush(theme::divider(0.06f * a), &divider);
         ctx->FillRectangle(D2D1::RectF(cardCenterX, m_settingsRect.top + 64.0f, cardCenterX + 1.0f,
                                        m_settingsRect.bottom - 30.0f),
                            divider.Get());
@@ -662,7 +669,7 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
     const D2D1_RECT_F panel = m_playlistPanelRect;
 
     ComPtr<ID2D1SolidColorBrush> background;
-    ctx->CreateSolidColorBrush(theme::rgb(0x0D0F14, a), &background);
+    ctx->CreateSolidColorBrush(theme::rgb(theme::panel, a), &background);
     ctx->FillRectangle(panel, background.Get());
 
     ComPtr<ID2D1SolidColorBrush> edge;
@@ -683,7 +690,7 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
                    header.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
 
     ComPtr<ID2D1SolidColorBrush> divider;
-    ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.08f * a), &divider);
+    ctx->CreateSolidColorBrush(theme::border(0.08f * a), &divider);
     ctx->FillRectangle(D2D1::RectF(panel.left + 16.0f, panel.top + 48.0f,
                                    panel.right - 16.0f, panel.top + 49.0f),
                        divider.Get());
@@ -702,7 +709,7 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
         if (i == s.playlistIndex) {
             ComPtr<ID2D1SolidColorBrush> selected;
             ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.20f * a), &selected);
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(row, 8.0f, 8.0f), selected.Get());
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(row, theme::rSm, theme::rSm), selected.Get());
 
             ComPtr<ID2D1SolidColorBrush> bar;
             ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.95f * a), &bar);
@@ -714,16 +721,16 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
         } else if (i < int(s.playlistSelected.size()) && s.playlistSelected[size_t(i)] != 0) {
             ComPtr<ID2D1SolidColorBrush> selected;
             ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.12f * a), &selected);
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(row, 8.0f, 8.0f), selected.Get());
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(row, theme::rSm, theme::rSm), selected.Get());
 
             ComPtr<ID2D1SolidColorBrush> selectionEdge;
             ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.55f * a), &selectionEdge);
-            ctx->DrawRoundedRectangle(D2D1::RoundedRect(row, 8.0f, 8.0f),
+            ctx->DrawRoundedRectangle(D2D1::RoundedRect(row, theme::rSm, theme::rSm),
                                       selectionEdge.Get(), 1.0f);
         } else if (i == s.playlistHover && i != s.playlistDragRow) {
             ComPtr<ID2D1SolidColorBrush> hover;
-            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.06f * a), &hover);
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(row, 8.0f, 8.0f), hover.Get());
+            ctx->CreateSolidColorBrush(theme::divider(0.06f * s.playlistHoverF * a), &hover);
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(row, theme::rSm, theme::rSm), hover.Get());
         }
 
         const float rowAlpha = (i == s.playlistDragRow) ? 0.35f : 1.0f;
@@ -732,68 +739,27 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
             theme::rgb(theme::text, (i == s.playlistIndex ? 0.98f : 0.78f) * a * rowAlpha),
             &text);
 
-        // Right column: duration and watched percentage, drawn as one
-        // right-aligned line so the name can use the remaining width.
-        const double duration =
-            i < int(s.playlistDurations.size()) ? s.playlistDurations[size_t(i)] : 0.0;
+        // Right column: watched percentage only, right-aligned.
         const float progress =
             i < int(s.playlistProgress.size()) ? s.playlistProgress[size_t(i)] : -1.0f;
 
         const float infoRight = row.right - 14.0f;
         float infoLeft = infoRight;
-        if (duration > 0.5) {
-            std::wstring info = formatTime(duration);
-            std::wstring percent;
-            if (progress >= 0.0f) {
-                wchar_t buffer[32]{};
-                swprintf_s(buffer, 32, L"%d%%", int(progress * 100.0f + 0.5f));
-                percent = buffer;
-                info += L"  ";
-                info += percent;
-            }
-
-            const float infoWidth = textWidth(m_dwrite.Get(), m_fmtRight.Get(), info);
+        if (progress >= 0.0f) {
+            wchar_t buffer[32]{};
+            swprintf_s(buffer, 32, L"%d%%", int(progress * 100.0f + 0.5f));
+            const std::wstring percent = buffer;
+            const float infoWidth = textWidth(m_dwrite.Get(), m_fmtRight.Get(), percent);
             infoLeft = infoRight - infoWidth;
 
-            ComPtr<ID2D1SolidColorBrush> dim;
-            ctx->CreateSolidColorBrush(theme::rgb(theme::textDim, 0.82f * a * rowAlpha), &dim);
-            ctx->DrawTextW(info.c_str(), (UINT32)info.size(), m_fmtRight.Get(),
-                           D2D1::RectF(infoLeft, row.top, infoRight, row.bottom), dim.Get(),
+            ComPtr<ID2D1SolidColorBrush> accent;
+            ctx->CreateSolidColorBrush(
+                theme::rgb(progress > 0.01f ? m_accentHi : theme::textDim,
+                           0.92f * a * rowAlpha),
+                &accent);
+            ctx->DrawTextW(percent.c_str(), (UINT32)percent.size(), m_fmtRight.Get(),
+                           D2D1::RectF(infoLeft, row.top, infoRight, row.bottom), accent.Get(),
                            D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
-
-            if (!percent.empty()) {
-                ComPtr<ID2D1SolidColorBrush> accent;
-                ctx->CreateSolidColorBrush(
-                    theme::rgb(progress > 0.01f ? m_accentHi : theme::textDim,
-                               0.92f * a * rowAlpha),
-                    &accent);
-                ctx->DrawTextW(percent.c_str(), (UINT32)percent.size(), m_fmtRight.Get(),
-                               D2D1::RectF(infoLeft, row.top, infoRight, row.bottom),
-                               accent.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                               DWRITE_MEASURING_MODE_NATURAL);
-            }
-
-            // Slim watched bar along the bottom edge of the row.
-            if (progress > 0.001f) {
-                const float barLeft = row.left + 16.0f;
-                const float barRight = row.right - 14.0f;
-                const float barTop = row.bottom - 5.0f;
-                ComPtr<ID2D1SolidColorBrush> track;
-                ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.06f * a * rowAlpha), &track);
-                ctx->FillRoundedRectangle(
-                    D2D1::RoundedRect(
-                        D2D1::RectF(barLeft, barTop, barRight, barTop + 2.0f), 1.0f, 1.0f),
-                    track.Get());
-
-                ComPtr<ID2D1SolidColorBrush> fill;
-                ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.62f * a * rowAlpha), &fill);
-                ctx->FillRoundedRectangle(
-                    D2D1::RoundedRect(D2D1::RectF(barLeft, barTop,
-                                                  barLeft + (barRight - barLeft) * progress,
-                                                  barTop + 2.0f),
-                                      1.0f, 1.0f),
-                    fill.Get());
-            }
         }
 
         const std::wstring& name = s.playlist[size_t(i)];
@@ -818,6 +784,38 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
     }
 
     ctx->PopAxisAlignedClip();
+
+    // Lightweight scrollbar along the panel's right edge, only when the rows
+    // overflow the visible area.
+    {
+        const int count = int(s.playlist.size());
+        const float view = m_playlistContentBottom - m_playlistContentTop;
+        const float total = float(count) * kPlaylistRowHeight;
+        const float maxScroll = std::max(0.0f, total - view);
+        if (maxScroll > 1.0f && view > 1.0f) {
+            const float trackW = 3.0f;
+            const float trackX = panel.right - trackW - theme::padSm;
+
+            ComPtr<ID2D1SolidColorBrush> track;
+            ctx->CreateSolidColorBrush(theme::divider(0.06f * a), &track);
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(
+                    D2D1::RectF(trackX, content.top, trackX + trackW, content.bottom),
+                    trackW * 0.5f, trackW * 0.5f),
+                track.Get());
+
+            const float thumbH = std::max(20.0f, view * view / total);
+            const float thumbY =
+                content.top + (s.playlistScroll / maxScroll) * (view - thumbH);
+            ComPtr<ID2D1SolidColorBrush> thumb;
+            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.22f * a), &thumb);
+            ctx->FillRoundedRectangle(
+                D2D1::RoundedRect(
+                    D2D1::RectF(trackX, thumbY, trackX + trackW, thumbY + thumbH),
+                    trackW * 0.5f, trackW * 0.5f),
+                thumb.Get());
+        }
+    }
 }
 
 void Ui::drawBar(ID2D1DeviceContext* ctx, const UiState& s) {
@@ -829,8 +827,8 @@ void Ui::drawBar(ID2D1DeviceContext* ctx, const UiState& s) {
     // Scrim behind the chrome so text stays readable over any frame.
     {
         D2D1_GRADIENT_STOP stops[2] = {
-            {0.0f, theme::rgb(0x000000, 0.0f)},
-            {1.0f, theme::rgb(0x000000, 0.80f * a)},
+            {0.0f, theme::scrim(0.0f)},
+            {1.0f, theme::scrim(0.80f * a)},
         };
         ComPtr<ID2D1GradientStopCollection> collection;
         ctx->CreateGradientStopCollection(stops, 2, &collection);
@@ -899,7 +897,7 @@ void Ui::drawBar(ID2D1DeviceContext* ctx, const UiState& s) {
         const float px = x0 + span * ratio;
 
         ComPtr<ID2D1SolidColorBrush> track;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.14f * a), &track);
+        ctx->CreateSolidColorBrush(theme::track(0.14f * a), &track);
         ctx->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(x0, timelineY - r, x1, timelineY + r), r, r),
             track.Get());
@@ -994,7 +992,7 @@ void Ui::drawBar(ID2D1DeviceContext* ctx, const UiState& s) {
         const float vx = m_volumeLeft + (m_volumeRight - m_volumeLeft) * ratio;
 
         ComPtr<ID2D1SolidColorBrush> track;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.14f * a), &track);
+        ctx->CreateSolidColorBrush(theme::track(0.14f * a), &track);
         ctx->FillRoundedRectangle(
             D2D1::RoundedRect(D2D1::RectF(m_volumeLeft, cy - r, m_volumeRight, cy + r), r, r),
             track.Get());
@@ -1041,137 +1039,17 @@ void Ui::drawBar(ID2D1DeviceContext* ctx, const UiState& s) {
     }
 }
 
-void Ui::drawLibrary(ID2D1DeviceContext* ctx, const UiState& s) {
-    const float a = m_libraryAlpha;
-
-    for (auto& [path, pending] : m_pendingThumbs) {
-        if (pending.width <= 0 || pending.height <= 0) continue;
-        const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
-            D2D1_BITMAP_OPTIONS_NONE,
-            D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_IGNORE));
-        ComPtr<ID2D1Bitmap1> bitmap;
-        if (SUCCEEDED(ctx->CreateBitmap(D2D1::SizeU(UINT32(pending.width), UINT32(pending.height)),
-                                        pending.pixels.data(), UINT32(pending.stride), props,
-                                        &bitmap))) {
-            m_thumbs[path] = bitmap;
-        }
-    }
-    m_pendingThumbs.clear();
-
-    ComPtr<ID2D1SolidColorBrush> background;
-    ctx->CreateSolidColorBrush(theme::rgb(0x0A0B10, a), &background);
-    ctx->FillRectangle(m_bounds, background.Get());
-
-    std::wstring title = L"媒体库";
-    if (!s.library.empty()) {
-        title += L"   ·   " + std::to_wstring(s.library.size());
-    }
-    ComPtr<ID2D1SolidColorBrush> header;
-    ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.94f * a), &header);
-    ctx->DrawTextW(title.c_str(), (UINT32)title.size(), m_fmtHeader.Get(),
-                   D2D1::RectF(m_libraryMargin, m_libraryTop - 52.0f,
-                               m_bounds.right - m_libraryMargin, m_libraryTop - 12.0f),
-                   header.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
-
-    const float rowStride = m_libraryCardHeight + m_libraryGap;
-    const float columnStride = m_libraryCardWidth + m_libraryGap;
-    const float thumbHeight = m_libraryCardWidth * 9.0f / 16.0f;
-
-    ctx->PushAxisAlignedClip(
-        D2D1::RectF(m_bounds.left, m_libraryTop, m_bounds.right, m_libraryBottom),
-        D2D1_ANTIALIAS_MODE_ALIASED);
-
-    for (int i = 0; i < int(s.library.size()); ++i) {
-        const int row = i / m_libraryColumns;
-        const int column = i % m_libraryColumns;
-        const float x = m_bounds.left + m_libraryMargin + float(column) * columnStride;
-        const float y = m_libraryTop + float(row) * rowStride - s.libraryScroll;
-        if (y + m_libraryCardHeight < m_libraryTop || y > m_libraryBottom) continue;
-
-        const D2D1_RECT_F card =
-            D2D1::RectF(x, y, x + m_libraryCardWidth, y + m_libraryCardHeight);
-        const D2D1_RECT_F thumb =
-            D2D1::RectF(x, y, x + m_libraryCardWidth, y + thumbHeight);
-
-        ComPtr<ID2D1SolidColorBrush> cardBrush;
-        ctx->CreateSolidColorBrush(
-            theme::rgb(0xFFFFFF, (i == s.libraryHover ? 0.09f : 0.05f) * a), &cardBrush);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(card, 10.0f, 10.0f), cardBrush.Get());
-
-        const auto found = m_thumbs.find(s.library[size_t(i)]);
-        if (found != m_thumbs.end() && found->second) {
-            ID2D1Bitmap* bitmap = found->second.Get();
-            const D2D1_SIZE_F size = bitmap->GetSize();
-            if (size.width > 0.0f && size.height > 0.0f) {
-                const float scale = std::min((thumb.right - thumb.left) / size.width,
-                                             (thumb.bottom - thumb.top) / size.height);
-                const float width = size.width * scale;
-                const float height = size.height * scale;
-                const D2D1_RECT_F destination = D2D1::RectF(
-                    (thumb.left + thumb.right - width) * 0.5f,
-                    (thumb.top + thumb.bottom - height) * 0.5f,
-                    (thumb.left + thumb.right + width) * 0.5f,
-                    (thumb.top + thumb.bottom + height) * 0.5f);
-                ctx->DrawBitmap(bitmap, destination, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR,
-                                nullptr, nullptr);
-            }
-        } else {
-            D2D1_GRADIENT_STOP stops[2] = {
-                {0.0f, theme::rgb(0x1C2030, a)},
-                {1.0f, theme::rgb(0x11131B, a)},
-            };
-            ComPtr<ID2D1GradientStopCollection> collection;
-            ctx->CreateGradientStopCollection(stops, 2, &collection);
-            ComPtr<ID2D1LinearGradientBrush> placeholder;
-            ctx->CreateLinearGradientBrush(
-                D2D1::LinearGradientBrushProperties(D2D1::Point2F(thumb.left, thumb.top),
-                                                    D2D1::Point2F(thumb.right, thumb.bottom)),
-                collection.Get(), &placeholder);
-            ctx->FillRectangle(thumb, placeholder.Get());
-
-            ComPtr<ID2D1SolidColorBrush> glyph;
-            ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.18f * a), &glyph);
-            ctx->DrawTextW(L"\uE768", 1, m_fmtIcon.Get(), thumb, glyph.Get(),
-                           D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL);
-        }
-
-        const std::wstring display =
-            std::filesystem::path(s.library[size_t(i)]).filename().wstring();
-        ComPtr<ID2D1SolidColorBrush> text;
-        ctx->CreateSolidColorBrush(
-            theme::rgb(theme::text, (i == s.libraryIndex ? 0.98f : 0.80f) * a), &text);
-        ctx->DrawTextW(display.c_str(), (UINT32)display.size(), m_fmtSmall.Get(),
-                       D2D1::RectF(x + 12.0f, thumb.bottom + 4.0f,
-                                   x + m_libraryCardWidth - 12.0f,
-                                   y + m_libraryCardHeight - 6.0f),
-                       text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
-                       DWRITE_MEASURING_MODE_NATURAL);
-
-        if (i == s.libraryIndex || i == s.libraryHover) {
-            ComPtr<ID2D1SolidColorBrush> border;
-            ctx->CreateSolidColorBrush(
-                theme::rgb(i == s.libraryIndex ? m_accent : 0xFFFFFF,
-                           (i == s.libraryIndex ? 0.90f : 0.22f) * a),
-                &border);
-            ctx->DrawRoundedRectangle(D2D1::RoundedRect(card, 10.0f, 10.0f), border.Get(),
-                                      1.5f);
-        }
-    }
-
-    ctx->PopAxisAlignedClip();
-}
-
 void Ui::drawMenu(ID2D1DeviceContext* ctx, const UiState& s) {
     (void)s;
 
     ComPtr<ID2D1SolidColorBrush> background;
-    ctx->CreateSolidColorBrush(theme::rgb(0x15171F, 0.98f), &background);
-    ctx->FillRoundedRectangle(D2D1::RoundedRect(m_menuRect, 10.0f, 10.0f),
+    ctx->CreateSolidColorBrush(theme::rgb(theme::menu, 0.98f), &background);
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(m_menuRect, theme::rMd, theme::rMd),
                               background.Get());
 
     ComPtr<ID2D1SolidColorBrush> border;
-    ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.10f), &border);
-    ctx->DrawRoundedRectangle(D2D1::RoundedRect(m_menuRect, 10.0f, 10.0f), border.Get(), 1.0f);
+    ctx->CreateSolidColorBrush(theme::border(), &border);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(m_menuRect, theme::rMd, theme::rMd), border.Get(), 1.0f);
 
     auto item = [&](const D2D1_RECT_F& rect, const wchar_t* text) {
         ComPtr<ID2D1SolidColorBrush> brush;
@@ -1237,6 +1115,15 @@ float Ui::playlistMaxScroll(int count) const {
     return std::max(0.0f, total - view);
 }
 
+float Ui::scrollForIndex(int index, int count) const {
+    if (count <= 0 || index < 0) return 0.0f;
+    index = std::clamp(index, 0, count - 1);
+    const float view = m_playlistContentBottom - m_playlistContentTop;
+    const float target =
+        float(index) * kPlaylistRowHeight - view * 0.5f + kPlaylistRowHeight * 0.5f;
+    return std::clamp(target, 0.0f, playlistMaxScroll(count));
+}
+
 int Ui::playlistDropIndex(float y, int count) const {
     if (count <= 0) return -1;
     const float local = y - m_playlistContentTop + m_playlistScroll;
@@ -1300,75 +1187,11 @@ D2D1_RECT_F Ui::settingsControlRect(SettingsAction action) const {
             return m_settingsSubtitleTrack;
         case SettingsAction::Channel:
             return m_settingsChannel;
+        case SettingsAction::FontFamily:
+            return m_settingsFontFamily;
         default:
             return D2D1::RectF(0.0f, 0.0f, 0.0f, 0.0f);
     }
-}
-
-void Ui::pushThumbnail(const std::wstring& path, int width, int height,
-                       const uint8_t* pixels, int stride) {
-    if (width <= 0 || height <= 0 || !pixels || stride <= 0) return;
-
-    PendingThumbnail pending;
-    pending.width = width;
-    pending.height = height;
-    pending.stride = stride;
-    const size_t bytes = size_t(stride) * size_t(height);
-    pending.pixels.assign(pixels, pixels + bytes);
-    m_pendingThumbs[path] = std::move(pending);
-}
-
-int Ui::libraryIndexAt(float x, float y, int count) const {
-    if (m_libraryAlpha < 0.05f || count <= 0 || m_libraryColumns <= 0) return -1;
-    if (y < m_libraryTop || y > m_libraryBottom) return -1;
-
-    const float originX = m_bounds.left + m_libraryMargin;
-    if (x < originX) return -1;
-
-    const float columnStride = m_libraryCardWidth + m_libraryGap;
-    const float rowStride = m_libraryCardHeight + m_libraryGap;
-
-    const float localX = x - originX;
-    const float localY = y - m_libraryTop + m_libraryScroll;
-
-    const int column = int(localX / columnStride);
-    const int row = int(localY / rowStride);
-    if (column < 0 || column >= m_libraryColumns || row < 0) return -1;
-
-    const float cellX = localX - float(column) * columnStride;
-    const float cellY = localY - float(row) * rowStride;
-    if (cellX > m_libraryCardWidth || cellY > m_libraryCardHeight) return -1;
-
-    const int index = row * m_libraryColumns + column;
-    return index < count ? index : -1;
-}
-
-float Ui::libraryMaxScroll(int count) const {
-    if (count <= 0 || m_libraryColumns <= 0) return 0.0f;
-    const int rows = (count + m_libraryColumns - 1) / m_libraryColumns;
-    const float total =
-        float(rows) * (m_libraryCardHeight + m_libraryGap) - m_libraryGap;
-    const float view = m_libraryBottom - m_libraryTop;
-    return std::max(0.0f, total - view);
-}
-
-void Ui::libraryVisibleRange(int count, int& first, int& last) const {
-    first = 0;
-    last = -1;
-    if (count <= 0 || m_libraryColumns <= 0) return;
-
-    const float rowStride = m_libraryCardHeight + m_libraryGap;
-    if (rowStride <= 0.0f) return;
-
-    const int firstRow = std::max(0, int(m_libraryScroll / rowStride));
-    const int visibleRows =
-        std::max(1, int((m_libraryBottom - m_libraryTop) / rowStride) + 2);
-
-    const int firstIndex = firstRow * m_libraryColumns;
-    if (firstIndex >= count) return;
-
-    first = firstIndex;
-    last = std::min(count - 1, (firstRow + visibleRows) * m_libraryColumns - 1);
 }
 
 MenuAction Ui::menuHit(float x, float y) const {
@@ -1516,19 +1339,19 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
 
     auto drawPanel = [&](const D2D1_RECT_F& rect) {
         ComPtr<ID2D1SolidColorBrush> background;
-        ctx->CreateSolidColorBrush(theme::rgb(0x15171F, 0.98f), &background);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 10.0f, 10.0f), background.Get());
+        ctx->CreateSolidColorBrush(theme::rgb(theme::menu, 0.98f), &background);
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rMd, theme::rMd), background.Get());
 
         ComPtr<ID2D1SolidColorBrush> border;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.10f), &border);
-        ctx->DrawRoundedRectangle(D2D1::RoundedRect(rect, 10.0f, 10.0f), border.Get(), 1.0f);
+        ctx->CreateSolidColorBrush(theme::border(), &border);
+        ctx->DrawRoundedRectangle(D2D1::RoundedRect(rect, theme::rMd, theme::rMd), border.Get(), 1.0f);
     };
 
     auto drawItem = [&](const D2D1_RECT_F& rect, const ContextMenuItem& item, bool hovered) {
         if (hovered && item.enabled) {
             ComPtr<ID2D1SolidColorBrush> highlight;
-            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.08f), &highlight);
-            ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 6.0f, 6.0f), highlight.Get());
+            ctx->CreateSolidColorBrush(theme::border(0.08f * s.contextHoverF), &highlight);
+            ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), highlight.Get());
         }
 
         if (item.checked) {
@@ -1549,7 +1372,7 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
         }
 
         ComPtr<ID2D1SolidColorBrush> text;
-        ctx->CreateSolidColorBrush(theme::rgb(theme::text, item.enabled ? 0.92f : 0.34f),
+        ctx->CreateSolidColorBrush(theme::rgb(theme::text, item.enabled ? 0.92f : 0.50f),
                                    &text);
         ctx->DrawTextW(item.label.c_str(), (UINT32)item.label.size(), m_fmtBody.Get(),
                        D2D1::RectF(rect.left + checkGutter, rect.top,
@@ -1628,7 +1451,7 @@ void Ui::drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s) {
 
             if (item.separatorBefore) {
                 ComPtr<ID2D1SolidColorBrush> line;
-                ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.08f), &line);
+                ctx->CreateSolidColorBrush(theme::border(0.08f), &line);
                 ctx->FillRectangle(
                     D2D1::RectF(x + 12.0f, cursor + 4.0f, x + width - 12.0f, cursor + 5.0f),
                     line.Get());
@@ -1659,9 +1482,15 @@ void Ui::drawInfo(ID2D1DeviceContext* ctx, const UiState& s) {
     }
     valueWidth = std::min(valueWidth, 520.0f);
 
-    const float width = labelWidth + valueWidth + padding * 2.0f + 24.0f;
-    const float height = padding * 2.0f + 46.0f + rowHeight * float(s.infoRows.size()) +
-                         (s.infoHint.empty() ? 0.0f : 30.0f);
+    float width = labelWidth + valueWidth + padding * 2.0f + 24.0f;
+    float height = padding * 2.0f + 46.0f + rowHeight * float(s.infoRows.size()) +
+                   (s.infoHint.empty() ? 0.0f : 30.0f);
+
+    // Keep the card fully inside the frame on small / high-DPI windows.
+    const float maxW = (m_bounds.right - m_bounds.left) - 2.0f * theme::padLg;
+    const float maxH = (m_bounds.bottom - m_bounds.top) - 2.0f * theme::padLg;
+    width = std::max(theme::padXxl, std::min(width, maxW));
+    height = std::max(theme::rowLg, std::min(height, maxH));
 
     const float cx = (m_bounds.left + m_bounds.right) * 0.5f;
     const float cy = (m_bounds.top + m_bounds.bottom) * 0.5f;
@@ -1670,16 +1499,16 @@ void Ui::drawInfo(ID2D1DeviceContext* ctx, const UiState& s) {
                     cy + height * 0.5f);
 
     ComPtr<ID2D1SolidColorBrush> dim;
-    ctx->CreateSolidColorBrush(theme::rgb(0x000000, 0.45f), &dim);
+    ctx->CreateSolidColorBrush(theme::overlay(), &dim);
     ctx->FillRectangle(m_bounds, dim.Get());
 
     ComPtr<ID2D1SolidColorBrush> background;
-    ctx->CreateSolidColorBrush(theme::rgb(0x12141B, 0.98f), &background);
-    ctx->FillRoundedRectangle(D2D1::RoundedRect(card, 16.0f, 16.0f), background.Get());
+    ctx->CreateSolidColorBrush(theme::rgb(theme::card, 0.98f), &background);
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(card, theme::rLg, theme::rLg), background.Get());
 
     ComPtr<ID2D1SolidColorBrush> border;
-    ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.08f), &border);
-    ctx->DrawRoundedRectangle(D2D1::RoundedRect(card, 16.0f, 16.0f), border.Get(), 1.0f);
+    ctx->CreateSolidColorBrush(theme::border(0.08f), &border);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(card, theme::rLg, theme::rLg), border.Get(), 1.0f);
 
     ComPtr<ID2D1SolidColorBrush> title;
     ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.96f), &title);
@@ -1749,12 +1578,12 @@ void Ui::drawTooltip(ID2D1DeviceContext* ctx, const UiState& s) {
 
     const D2D1_RECT_F rect = D2D1::RectF(x, y, x + width, y + height);
     ComPtr<ID2D1SolidColorBrush> background;
-    ctx->CreateSolidColorBrush(theme::rgb(0x1B1E26, 0.97f), &background);
-    ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 7.0f, 7.0f), background.Get());
+    ctx->CreateSolidColorBrush(theme::rgb(theme::cardAlt, 0.97f), &background);
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), background.Get());
 
     ComPtr<ID2D1SolidColorBrush> border;
-    ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.10f), &border);
-    ctx->DrawRoundedRectangle(D2D1::RoundedRect(rect, 7.0f, 7.0f), border.Get(), 1.0f);
+    ctx->CreateSolidColorBrush(theme::border(), &border);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), border.Get(), 1.0f);
 
     ComPtr<ID2D1SolidColorBrush> text;
     ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.92f), &text);
@@ -1768,8 +1597,8 @@ void Ui::drawTooltip(ID2D1DeviceContext* ctx, const UiState& s) {
             D2D1::RectF(keyX, y + 5.0f, keyX + shortcutWidth, y + height - 5.0f);
 
         ComPtr<ID2D1SolidColorBrush> keyBackground;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.10f), &keyBackground);
-        ctx->FillRoundedRectangle(D2D1::RoundedRect(key, 4.0f, 4.0f),
+        ctx->CreateSolidColorBrush(theme::hoverFill(), &keyBackground);
+        ctx->FillRoundedRectangle(D2D1::RoundedRect(key, theme::rKey, theme::rKey),
                                   keyBackground.Get());
 
         ComPtr<ID2D1SolidColorBrush> keyText;
@@ -1791,12 +1620,12 @@ void Ui::drawToast(ID2D1DeviceContext* ctx, const UiState& s) {
 
     const D2D1_RECT_F rect = D2D1::RectF(x, y, x + width, y + height);
     ComPtr<ID2D1SolidColorBrush> background;
-    ctx->CreateSolidColorBrush(theme::rgb(0x1B1E26, 0.94f * a), &background);
-    ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, 9.0f, 9.0f), background.Get());
+    ctx->CreateSolidColorBrush(theme::rgb(theme::cardAlt, 0.94f * a), &background);
+    ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rMd, theme::rMd), background.Get());
 
     ComPtr<ID2D1SolidColorBrush> border;
-    ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, 0.10f * a), &border);
-    ctx->DrawRoundedRectangle(D2D1::RoundedRect(rect, 9.0f, 9.0f), border.Get(), 1.0f);
+    ctx->CreateSolidColorBrush(theme::border(0.10f * a), &border);
+    ctx->DrawRoundedRectangle(D2D1::RoundedRect(rect, theme::rMd, theme::rMd), border.Get(), 1.0f);
 
     ComPtr<ID2D1SolidColorBrush> text;
     ctx->CreateSolidColorBrush(theme::rgb(theme::text, 0.94f * a), &text);

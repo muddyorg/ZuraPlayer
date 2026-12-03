@@ -23,30 +23,17 @@
 #include "core/FileAssoc.h"
 #include "core/DragSource.h"
 #include "core/Series.h"
+#include "ui/Theme.h"
 
 namespace {
 
 constexpr wchar_t kClassName[] = L"ZuraPlayerWindow";
 
+using theme::kAccents;
+using theme::kAccentCount;
+using theme::kAccentNames;
+
 int ClampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
-
-struct AccentPair {
-    unsigned base;
-    unsigned hi;
-};
-
-// Keep in sync with the "皮肤 → 主题色" menu order.
-constexpr AccentPair kAccents[] = {
-    {0x7C6CFF, 0xA89BFF},  // 紫罗兰
-    {0x3FA9F5, 0x8FD0FF},  // 海蓝
-    {0xF2A93B, 0xFFD08A},  // 琥珀
-    {0x3FCFA0, 0x92EFCE},  // 薄荷
-    {0xE5649A, 0xFFA3C4},  // 玫红
-};
-constexpr int kAccentCount = int(sizeof(kAccents) / sizeof(kAccents[0]));
-
-const wchar_t* const kAccentNames[] = {L"紫罗兰", L"海蓝", L"琥珀", L"薄荷",
-                                       L"玫红"};
 
 std::wstring baseName(const std::wstring& path) {
     return std::filesystem::path(path).filename().wstring();
@@ -55,6 +42,12 @@ std::wstring baseName(const std::wstring& path) {
 // A file watched past this fraction is treated as finished when the user
 // switches to another episode, so the list shows 100% and no resume point.
 constexpr double kFinishedRatio = 0.90;
+
+// Selectable subtitle fonts, shared by the settings dropdown and the context
+// menu.
+const wchar_t* const kSubtitleFonts[] = {
+    L"Microsoft YaHei UI", L"Segoe UI", L"SimHei", L"KaiTi", L"DengXian"};
+constexpr int kSubtitleFontCount = int(sizeof(kSubtitleFonts) / sizeof(kSubtitleFonts[0]));
 
 std::wstring formatSize(long long bytes) {
     if (bytes <= 0) return L"—";
@@ -78,47 +71,41 @@ std::wstring formatDuration(double seconds) {
     return buffer;
 }
 
-// Locate a monitor by its position in EnumDisplayMonitors order, so the
-// "屏幕 → 显示器" menu indices stay stable for one invocation.
-struct MonitorSearch {
-    int target = 0;
-    int index = 0;
-    bool found = false;
-    RECT monitor{};
+// One entry per display. The system number is parsed from the device name
+// (\\.\DISPLAYn) so menu labels match the numbering shown in Windows Settings,
+// rather than the arbitrary EnumDisplayMonitors callback order.
+struct MonitorEntry {
+    HMONITOR handle = nullptr;
+    int systemNo = 0;
+    RECT rect{};
     RECT work{};
 };
 
-BOOL CALLBACK findMonitorProc(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
-    auto* search = reinterpret_cast<MonitorSearch*>(data);
-    if (search->index == search->target) {
-        MONITORINFO info{};
-        info.cbSize = sizeof(info);
-        if (GetMonitorInfoW(monitor, &info)) {
-            search->found = true;
-            search->monitor = info.rcMonitor;
-            search->work = info.rcWork;
+BOOL CALLBACK collectMonitorProc(HMONITOR h, HDC, LPRECT, LPARAM data) {
+    auto* vec = reinterpret_cast<std::vector<MonitorEntry>*>(data);
+    MONITORINFOEXW info{};
+    info.cbSize = sizeof(info);
+    if (GetMonitorInfoW(h, &info)) {
+        MonitorEntry e;
+        e.handle = h;
+        e.rect = info.rcMonitor;
+        e.work = info.rcWork;
+        const wchar_t* dev = info.szDevice;
+        int digitStart = -1;
+        for (int k = 0; dev[k] != L'\0'; ++k) {
+            if (iswdigit(dev[k])) digitStart = k;
         }
-        return FALSE;
+        if (digitStart >= 0) e.systemNo = _wtoi(dev + digitStart);
+        vec->push_back(e);
     }
-    ++search->index;
     return TRUE;
 }
 
-// Inverse lookup: which index does the window's current monitor have?
-struct MonitorMatch {
-    HMONITOR target = nullptr;
-    int index = 0;
-    bool found = false;
-};
-
-BOOL CALLBACK matchMonitorProc(HMONITOR monitor, HDC, LPRECT, LPARAM data) {
-    auto* match = reinterpret_cast<MonitorMatch*>(data);
-    if (monitor == match->target) {
-        match->found = true;
-        return FALSE;
-    }
-    ++match->index;
-    return TRUE;
+inline std::vector<MonitorEntry> enumerateMonitors() {
+    std::vector<MonitorEntry> out;
+    EnumDisplayMonitors(nullptr, nullptr, collectMonitorProc,
+                        reinterpret_cast<LPARAM>(&out));
+    return out;
 }
 
 }  // namespace
@@ -207,17 +194,6 @@ bool App::init(HINSTANCE instance, int showCommand,
         restorePlaylist();
     }
 
-    m_libraryWindow.init(m_hwnd, m_renderer, m_renderer.dwrite());
-    m_libraryWindow.setSelectionHandler([this](int index) {
-        if (index < 0 || index >= int(m_library.size())) return;
-        m_playlist = m_library;
-        m_playlistIndex = index;
-        clearSelection();
-        playIndex(index);
-        m_playlistOpen = true;
-        SetForegroundWindow(m_hwnd);
-    });
-
     m_player = createPlayer(m_renderer.device());
     m_player->setHardwareDecoding(HwDecMode(std::clamp(m_hwdecIndex, 0, 2)));
     if (!m_config.audioDevice.empty()) {
@@ -297,7 +273,6 @@ int App::run() {
         if (!IsIconic(m_hwnd)) {
             renderFrame();
         }
-        m_libraryWindow.render();
 
         // Pace the loop to the compositor's vertical blank. This keeps the UI
         // smooth without a busy-wait and without blocking for longer than a
@@ -312,7 +287,6 @@ void App::shutdown() {
         saveResume();
     }
     savePlaylist();
-    m_libraryWindow.shutdown();
     m_player.reset();
     m_renderer.shutdown();
     OleUninitialize();
@@ -567,6 +541,17 @@ void App::updateFrame(float dt) {
 
     const Hit hit = m_ui.hitTest(m_mouseDip.x, m_mouseDip.y);
 
+    // Hysteresis: keep the controls "hovered" for a short grace period after
+    // the cursor leaves a button, so edges do not trigger rapid show/hide or
+    // highlight flicker. Once the bar has faded out, a stale cursor position
+    // over the old control rects must not count as hover and pull it back in.
+    const bool onControl = (m_controlsAlpha > 0.05f) && hit != Hit::None;
+    if (onControl) {
+        m_hoverRelease = 0.15f;
+    } else {
+        m_hoverRelease = std::max(0.0f, m_hoverRelease - dt);
+    }
+
     int transport = -1;
     switch (hit) {
         case Hit::Prev: transport = 0; break;
@@ -591,6 +576,14 @@ void App::updateFrame(float dt) {
     ease(m_state.hoverPlaylist, hit == Hit::Playlist ? 1.0f : 0.0f, 14.0f);
     ease(m_state.hoverSettings, hit == Hit::Settings ? 1.0f : 0.0f, 14.0f);
 
+    // Discrete-hover panels: ease a single 0..1 emphasis value so the fill
+    // fades in/out instead of snapping between two alphas.
+    ease(m_state.settingsHoverF,
+         m_state.settingsHover != SettingsAction::None ? 1.0f : 0.0f, 14.0f);
+    ease(m_state.playlistHoverF, m_state.playlistHover >= 0 ? 1.0f : 0.0f, 14.0f);
+    ease(m_state.contextHoverF,
+         m_state.showContextMenu && !m_state.contextPath.empty() ? 1.0f : 0.0f, 14.0f);
+
     const TitleButton titleButton =
         m_fullscreen ? TitleButton::None
                      : m_ui.titleButtonAt(m_mouseDip.x, m_mouseDip.y);
@@ -598,7 +591,10 @@ void App::updateFrame(float dt) {
     ease(m_state.hoverMaximize, titleButton == TitleButton::Maximize ? 1.0f : 0.0f, 18.0f);
     ease(m_state.hoverClose, titleButton == TitleButton::Close ? 1.0f : 0.0f, 18.0f);
 
-    const int tooltipKey = hit != Hit::None ? int(hit) : (1000 + int(titleButton));
+    const int rowKey = m_state.playlistHover;
+    const int tooltipKey =
+        hit != Hit::None ? int(hit)
+        : (titleButton != TitleButton::None ? 1000 + int(titleButton) : 2000 + rowKey);
     if (tooltipKey != m_tooltipKey) {
         m_tooltipKey = tooltipKey;
         m_tooltipTime = 0.0f;
@@ -608,8 +604,7 @@ void App::updateFrame(float dt) {
 
     m_state.showTooltip = false;
     const bool tooltipBlocked = m_contextOpen || m_menuOpen || m_settingsOpen ||
-                                m_infoOpen || m_drag != Drag::None ||
-                                m_libraryWindow.visible();
+                                m_infoOpen || m_drag != Drag::None;
     if (!tooltipBlocked && m_tooltipTime > 0.45f) {
         std::wstring label;
         std::wstring shortcut;
@@ -617,6 +612,8 @@ void App::updateFrame(float dt) {
             tooltipFor(hit, label, shortcut);
         } else if (titleButton != TitleButton::None) {
             tooltipForTitle(titleButton, label, shortcut);
+        } else if (rowKey >= 0 && rowKey < int(m_state.playlist.size())) {
+            label = m_state.playlist[size_t(rowKey)];
         }
 
         if (!label.empty()) {
@@ -636,10 +633,9 @@ void App::updateFrame(float dt) {
     m_state.toastText = m_toastText;
     m_state.toastAlpha = m_toastAlpha;
 
-    const bool hovering = hit != Hit::None;
+    const bool hovering = onControl || m_hoverRelease > 0.0f;
     const bool keepVisible = !m_state.hasMedia || !m_state.playing || m_idle < 2.5f ||
-                             hovering || m_drag != Drag::None || m_playlistOpen ||
-                             m_settingsOpen || m_libraryOpen;
+                             hovering || m_drag != Drag::None || m_settingsOpen;
     ease(m_controlsAlpha, keepVisible ? 1.0f : 0.0f, 9.0f);
     m_state.controlsAlpha = m_controlsAlpha;
 }
@@ -661,7 +657,13 @@ D2D1_POINT_2F App::toDip(int x, int y) const {
 }
 
 void App::onMouseMove(int x, int y) {
-    m_idle = 0.0f;
+    // Repeated move messages at the same point (hover noise, synthetic events)
+    // must not keep the idle timer alive; only an actual position change resets
+    // it, otherwise the controls never auto-hide while the cursor sits still.
+    const bool moved = (x != m_lastMouseX || y != m_lastMouseY);
+    if (moved) m_idle = 0.0f;
+    m_lastMouseX = x;
+    m_lastMouseY = y;
     m_mouseDip = toDip(x, y);
 
     if (m_drag == Drag::Window) {
@@ -858,13 +860,7 @@ void App::onLeftDown(int x, int y) {
     if (GetKeyState(VK_CONTROL) & 0x8000) {
         std::wstring path;
         int externalIndex = -1;
-        if (m_libraryOpen) {
-            const int index =
-                m_ui.libraryIndexAt(m_mouseDip.x, m_mouseDip.y, int(m_library.size()));
-            if (index >= 0 && index < int(m_library.size())) {
-                path = m_library[size_t(index)];
-            }
-        } else if (m_playlistOpen) {
+        if (m_playlistOpen) {
             const int index = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
             if (index >= 0 && index < int(m_playlist.size())) {
                 path = m_playlist[size_t(index)];
@@ -879,19 +875,6 @@ void App::onLeftDown(int x, int y) {
             m_dragStartX = m_mouseDip.x;
             m_dragStartY = m_mouseDip.y;
             m_dragMoved = false;
-            return;
-        }
-    }
-
-    if (m_libraryOpen) {
-        const int index =
-            m_ui.libraryIndexAt(m_mouseDip.x, m_mouseDip.y, int(m_library.size()));
-        if (index >= 0) {
-            playIndex(index);
-            m_libraryOpen = false;
-            return;
-        }
-        if (m_ui.hitTest(m_mouseDip.x, m_mouseDip.y) == Hit::None) {
             return;
         }
     }
@@ -1015,13 +998,6 @@ void App::onLeftUp(int x, int y) {
 void App::onWheel(int delta) {
     if (!m_player) return;
 
-    if (m_libraryOpen && m_ui.hitTest(m_mouseDip.x, m_mouseDip.y) == Hit::None) {
-        m_libraryScroll =
-            std::clamp(m_libraryScroll - float(delta) / float(WHEEL_DELTA) * 96.0f, 0.0f,
-                       m_ui.libraryMaxScroll(int(m_library.size())));
-        return;
-    }
-
     if (m_playlistOpen && m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y) >= 0) {
         m_playlistScroll =
             std::clamp(m_playlistScroll - float(delta) / float(WHEEL_DELTA) * 64.0f, 0.0f,
@@ -1097,7 +1073,6 @@ void App::closeMedia() {
     m_playlistIndex = -1;
     clearSelection();
     m_currentPath.clear();
-    m_library.clear();
     m_state.title.clear();
     savePlaylist();
 }
@@ -1364,8 +1339,6 @@ void App::resetLayout() {
     m_playlistOpen = false;
     m_dockTarget = 320.0f;
     m_settingsOpen = false;
-    m_libraryOpen = false;
-    m_libraryWindow.hide();
     m_showControlBar = true;
     m_showTitleBar = true;
     m_config.playlistOpen = false;
@@ -1404,16 +1377,14 @@ void App::setWindowPosition(int preset) {
 // Move the window (or the fullscreen surface) to another monitor, keeping its
 // size and centering it inside that monitor's work area.
 void App::moveToMonitor(int index) {
-    MonitorSearch search;
-    search.target = index;
-    EnumDisplayMonitors(nullptr, nullptr, findMonitorProc,
-                        reinterpret_cast<LPARAM>(&search));
-    if (!search.found) return;
+    const auto entries = enumerateMonitors();
+    if (index < 0 || index >= int(entries.size())) return;
+    const MonitorEntry& entry = entries[size_t(index)];
 
     if (m_fullscreen) {
-        SetWindowPos(m_hwnd, HWND_TOP, search.monitor.left, search.monitor.top,
-                     search.monitor.right - search.monitor.left,
-                     search.monitor.bottom - search.monitor.top,
+        SetWindowPos(m_hwnd, HWND_TOP, entry.rect.left, entry.rect.top,
+                     entry.rect.right - entry.rect.left,
+                     entry.rect.bottom - entry.rect.top,
                      SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
     } else {
         RECT window{};
@@ -1421,8 +1392,8 @@ void App::moveToMonitor(int index) {
         const int width = window.right - window.left;
         const int height = window.bottom - window.top;
         if (IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
-        const int x = search.work.left + (search.work.right - search.work.left - width) / 2;
-        const int y = search.work.top + (search.work.bottom - search.work.top - height) / 2;
+        const int x = entry.work.left + (entry.work.right - entry.work.left - width) / 2;
+        const int y = entry.work.top + (entry.work.bottom - entry.work.top - height) / 2;
         SetWindowPos(m_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
 
         MONITORINFO info{};
@@ -1433,16 +1404,17 @@ void App::moveToMonitor(int index) {
     }
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"已移动到显示器 %d", index + 1);
+    swprintf_s(buffer, 64, L"已移动到显示器 %d", entry.systemNo);
     showToast(buffer);
 }
 
 int App::currentMonitorIndex() const {
-    MonitorMatch match;
-    match.target = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
-    EnumDisplayMonitors(nullptr, nullptr, matchMonitorProc,
-                        reinterpret_cast<LPARAM>(&match));
-    return match.found ? match.index : 0;
+    const HMONITOR current = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    const auto entries = enumerateMonitors();
+    for (int i = 0; i < int(entries.size()); ++i) {
+        if (entries[size_t(i)].handle == current) return i;
+    }
+    return 0;
 }
 
 // "全屏+" is fullscreen with the chrome hidden; the pre-fullscreen visibility
@@ -1671,6 +1643,20 @@ void App::openSettingsDropdown(SettingsAction action) {
             }
             break;
         }
+        case SettingsAction::FontFamily: {
+            int current = 0;
+            for (int i = 0; i < kSubtitleFontCount; ++i) {
+                if (m_config.subtitleFont == kSubtitleFonts[i]) {
+                    current = i;
+                    break;
+                }
+            }
+            for (int i = 0; i < kSubtitleFontCount; ++i) {
+                m_contextItems.push_back(leaf(kSubtitleFonts[i], ContextAction::SubtitleFont,
+                                              current == i, i));
+            }
+            break;
+        }
         default:
             return;
     }
@@ -1707,6 +1693,14 @@ void App::setSubtitleFontSize(int delta) {
     wchar_t buffer[64]{};
     swprintf_s(buffer, 64, L"字幕字号：%d", m_config.subtitleFontSize);
     showToast(buffer);
+}
+
+void App::setSubtitleFont(int index) {
+    if (index < 0 || index >= kSubtitleFontCount) return;
+    m_config.subtitleFont = kSubtitleFonts[index];
+    applyPlayerSettings();
+    m_config.save();
+    showToast(std::wstring(L"字幕字体：") + kSubtitleFonts[index]);
 }
 
 void App::setSubtitleDelaySeconds(double seconds) {
@@ -1819,10 +1813,7 @@ void App::buildContextMenu(float x, float y) {
     const bool hasMedia = m_state.hasMedia;
     const bool canPlay = hasMedia || !m_playlist.empty();
 
-    // Root: open / close
-    m_contextItems.push_back(
-        leaf(L"打开文件…", ContextAction::OpenFile, true, false, -1, false, L"F3"));
-
+    // Open
     std::vector<ContextMenuItem> openItems;
     openItems.push_back(
         leaf(L"打开文件…", ContextAction::OpenFile, true, false, -1, false, L"F3"));
@@ -1853,8 +1844,6 @@ void App::buildContextMenu(float x, float y) {
         leaf(L"标题栏", ContextAction::ToggleTitleBar, true, m_showTitleBar));
     toolbarItems.push_back(leaf(L"播放列表", ContextAction::TogglePlaylist, true,
                                 m_playlistOpen, -1, true, L"L"));
-    toolbarItems.push_back(leaf(L"媒体库", ContextAction::ToggleMediaLibrary, true,
-                                m_libraryOpen, -1, false, L"M"));
     m_contextItems.push_back(node(L"工具栏", std::move(toolbarItems)));
 
     // Favorites
@@ -1962,8 +1951,6 @@ void App::buildContextMenu(float x, float y) {
                                  m_config.subtitleBackground));
     subtitleStyle.push_back(leaf(L"描边", ContextAction::SubtitleBorder, true,
                                  m_config.subtitleBorder));
-    subtitleStyle.push_back(
-        leaf(L"打开设置…", ContextAction::Settings, true, false, -1, true, L"F5"));
     subtitleItems.push_back(node(L"字幕样式", std::move(subtitleStyle)));
     m_contextItems.push_back(node(L"字幕", std::move(subtitleItems)));
 
@@ -1996,6 +1983,10 @@ void App::buildContextMenu(float x, float y) {
     videoItems.push_back(
         leaf(L"HDR 输出（实验）", ContextAction::ToggleHdr, m_renderer.hdrAvailable(),
              m_renderer.hdrEnabled()));
+    videoItems.push_back(
+        leaf(L"锐化", ContextAction::VideoFilterToggle, hasMedia, m_sharpen, 0, true));
+    videoItems.push_back(
+        leaf(L"降噪", ContextAction::VideoFilterToggle, hasMedia, m_denoise, 1));
 
     // Decoder preference. The current value is cached in Config and applied to
     // the next file; selecting a different one reloads the current file so the
@@ -2092,18 +2083,6 @@ void App::buildContextMenu(float x, float y) {
     soundItems.push_back(node(L"声道", std::move(channelItems)));
     m_contextItems.push_back(node(L"声音", std::move(soundItems)));
 
-    // Filters
-    std::vector<ContextMenuItem> filterItems;
-    filterItems.push_back(
-        leaf(L"去隔行", ContextAction::Deinterlace, hasMedia, m_deinterlace));
-    filterItems.push_back(
-        leaf(L"锐化", ContextAction::VideoFilterToggle, hasMedia, m_sharpen, 0, true));
-    filterItems.push_back(
-        leaf(L"降噪", ContextAction::VideoFilterToggle, hasMedia, m_denoise, 1));
-    filterItems.push_back(leaf(L"重置画面调节", ContextAction::Equalizer, hasMedia, false,
-                               -1, true));
-    m_contextItems.push_back(node(L"滤镜", std::move(filterItems)));
-
     // Skin
     std::vector<ContextMenuItem> skinItems;
     std::vector<ContextMenuItem> accentItems;
@@ -2118,8 +2097,6 @@ void App::buildContextMenu(float x, float y) {
 
     // Config / language / other
     std::vector<ContextMenuItem> configItems;
-    configItems.push_back(
-        leaf(L"选项…", ContextAction::Settings, true, false, -1, false, L"F5"));
     configItems.push_back(
         leaf(L"打开配置目录", ContextAction::OpenConfigFolder, true, false, -1, true));
     configItems.push_back(
@@ -2142,14 +2119,6 @@ void App::buildContextMenu(float x, float y) {
     }
     m_contextItems.push_back(node(L"帧位", std::move(positionItems), true));
 
-    // Aspect ratio
-    std::vector<ContextMenuItem> aspectTop;
-    for (int i = 0; i < 6; ++i) {
-        aspectTop.push_back(
-            leaf(kAspectLabels[i], ContextAction::Aspect, hasMedia, m_aspect == i, i));
-    }
-    m_contextItems.push_back(node(L"比例", std::move(aspectTop)));
-
     // Screen
     std::vector<ContextMenuItem> screenItems;
     screenItems.push_back(
@@ -2160,39 +2129,24 @@ void App::buildContextMenu(float x, float y) {
                                true, m_plusFullscreen, -1, false, L"Ctrl+Enter"));
 
     std::vector<ContextMenuItem> monitorItems;
-    const int currentMonitor = currentMonitorIndex();
-    int monitorTotal = 0;
-    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR, HDC, LPRECT, LPARAM data) -> BOOL {
-        ++*reinterpret_cast<int*>(data);
-        return TRUE;
-    }, reinterpret_cast<LPARAM>(&monitorTotal));
-
-    for (int i = 0; i < monitorTotal; ++i) {
+    const auto monitorEntries = enumerateMonitors();
+    const HMONITOR currentHandle =
+        MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
+    for (int i = 0; i < int(monitorEntries.size()); ++i) {
+        const MonitorEntry& entry = monitorEntries[size_t(i)];
         wchar_t label[64]{};
-        swprintf_s(label, 64, L"显示器 %d", i + 1);
+        swprintf_s(label, 64, L"显示器 %d", entry.systemNo);
         monitorItems.push_back(leaf(label, ContextAction::MonitorSelect, true,
-                                    currentMonitor == i, i));
+                                    entry.handle == currentHandle, i));
     }
     screenItems.push_back(node(L"显示器", std::move(monitorItems)));
     m_contextItems.push_back(node(L"屏幕", std::move(screenItems)));
 
-    // Fullscreen
-    m_contextItems.push_back(leaf(L"全屏", ContextAction::Fullscreen, true, m_fullscreen,
-                                  -1, true, L"Enter"));
-    m_contextItems.push_back(leaf(L"全屏+", ContextAction::FullscreenPlus, true,
-                                  m_plusFullscreen, -1, false, L"Ctrl+Enter"));
-
-    // Bottom group (options / list / control / info / about / exit)
+    // Bottom group (options / info / exit)
     m_contextItems.push_back(
         leaf(L"选项…", ContextAction::Settings, true, false, -1, true, L"F5"));
-    m_contextItems.push_back(leaf(L"列表…", ContextAction::TogglePlaylist, true,
-                                  m_playlistOpen, -1, false, L"F6"));
-    m_contextItems.push_back(leaf(L"控制…", ContextAction::ToggleControlBar, true,
-                                  m_showControlBar, -1, false, L"F7"));
     m_contextItems.push_back(
         leaf(L"属性…", ContextAction::ShowInfo, hasMedia, false, -1, false, L"Ctrl+F1"));
-    m_contextItems.push_back(
-        leaf(L"关于…", ContextAction::ShowAbout, true, false, -1, false, L"F1"));
     m_contextItems.push_back(
         leaf(L"退出", ContextAction::Exit, true, false, -1, true, L"Alt+F4"));
 
@@ -2282,9 +2236,6 @@ void App::executeContextItem(const ContextMenuItem& item) {
         case ContextAction::TogglePlaylist:
             togglePlaylist();
             break;
-        case ContextAction::ToggleMediaLibrary:
-            toggleLibrary();
-            break;
         case ContextAction::StepFrame:
             stepFrame();
             break;
@@ -2313,7 +2264,11 @@ void App::executeContextItem(const ContextMenuItem& item) {
             setSubtitleFontSize(item.id);
             break;
         case ContextAction::SubtitleFont:
-            handleSettingsAction(SettingsAction::FontFamily);
+            if (item.id >= 0) {
+                setSubtitleFont(item.id);
+            } else {
+                handleSettingsAction(SettingsAction::FontFamily);
+            }
             break;
         case ContextAction::SubtitleColor:
             handleSettingsAction(SettingsAction::Color);
@@ -2511,9 +2466,6 @@ void App::handleContextAction(ContextAction action) {
             break;
         case ContextAction::OpenFolder:
             openFolderDialog();
-            break;
-        case ContextAction::Library:
-            toggleLibrary();
             break;
         case ContextAction::Speed:
             cycleSpeed(1);
@@ -2957,9 +2909,6 @@ void App::onKeyDown(WPARAM key) {
         case 'C':
             adjustAudioDelay((GetKeyState(VK_SHIFT) & 0x8000) ? 0.1 : -0.1);
             break;
-        case 'M':
-            toggleLibrary();
-            break;
         case VK_DELETE:
             if (m_playlistOpen) {
                 removeSelected();
@@ -2977,8 +2926,6 @@ void App::onKeyDown(WPARAM key) {
                 m_contextPath.clear();
             } else if (m_menuOpen) {
                 m_menuOpen = false;
-            } else if (m_libraryOpen) {
-                m_libraryOpen = false;
             } else if (m_settingsOpen) {
                 toggleSettings();
             } else if (m_fullscreen) {
@@ -3001,7 +2948,7 @@ void App::onDrop(HDROP drop) {
     POINT point{};
     DragQueryPoint(drop, &point);
     const D2D1_POINT_2F dip = toDip(point.x, point.y);
-    const bool ontoPlaylist = m_playlistOpen && !m_libraryOpen && !m_settingsOpen &&
+    const bool ontoPlaylist = m_playlistOpen && !m_settingsOpen &&
                               m_ui.playlistContains(dip.x, dip.y);
 
     const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
@@ -3281,8 +3228,6 @@ void App::openFiles(const std::vector<std::wstring>& files, int startIndex) {
     }
     if (m_playlist.empty()) return;
 
-    m_libraryWindow.hide();
-    m_libraryOpen = false;
     clearSelection();
     m_playlistScroll = 0.0f;
     if (m_playlist.size() > 1) m_playlistOpen = true;
@@ -3326,9 +3271,12 @@ void App::prevTrack() {
 }
 
 void App::togglePlaylist() {
-    m_libraryOpen = false;
     m_playlistOpen = !m_playlistOpen;
-    if (!m_playlistOpen) m_menuOpen = false;
+    if (!m_playlistOpen) {
+        m_menuOpen = false;
+    } else if (m_playlistIndex >= 0) {
+        m_playlistScroll = m_ui.scrollForIndex(m_playlistIndex, int(m_playlist.size()));
+    }
     m_config.playlistOpen = m_playlistOpen;
     m_config.save();
     m_idle = 0.0f;
@@ -3392,22 +3340,9 @@ void App::handleSettingsAction(SettingsAction action) {
             }
             break;
         }
-        case SettingsAction::FontFamily: {
-            static const wchar_t* const kFonts[] = {
-                L"Microsoft YaHei UI", L"Segoe UI", L"SimHei", L"KaiTi", L"DengXian"};
-            constexpr int fontCount = int(sizeof(kFonts) / sizeof(kFonts[0]));
-            int current = 0;
-            for (int i = 0; i < fontCount; ++i) {
-                if (m_config.subtitleFont == kFonts[i]) {
-                    current = i;
-                    break;
-                }
-            }
-            m_config.subtitleFont = kFonts[(current + 1) % fontCount];
-            applyPlayerSettings();
-            m_config.save();
+        case SettingsAction::FontFamily:
+            openSettingsDropdown(SettingsAction::FontFamily);
             break;
-        }
         case SettingsAction::Color: {
             static const unsigned kColors[] = {0xFFFFFF, 0xFFD84D, 0x7CFFB2, 0x6FE3FF,
                                                0xFF9BD2};
@@ -3543,9 +3478,6 @@ void App::scanFolder(const std::wstring& folder) {
                   return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
               });
 
-    // Folder drops/open default to "playlist + play first"; the cover wall is
-    // only shown explicitly (M / context menu).
-    m_library = files;
     openFiles(files, 0);
 }
 
@@ -3605,57 +3537,6 @@ void App::insertIntoPlaylist(const std::vector<std::wstring>& files, int index) 
     m_playlistScroll =
         std::clamp(m_playlistScroll, 0.0f, m_ui.playlistMaxScroll(int(m_playlist.size())));
     m_idle = 0.0f;
-}
-
-void App::openLibrary(const std::vector<std::wstring>& files) {
-    std::vector<std::wstring> videos;
-    videos.reserve(files.size());
-    for (const auto& file : files) {
-        if (!isSubtitleFile(file)) videos.push_back(file);
-    }
-    if (videos.empty()) return;
-
-    m_library = videos;
-    m_playlist = videos;
-    m_playlistIndex = -1;
-    m_libraryScroll = 0.0f;
-    m_idle = 0.0f;
-    clearSelection();
-
-    m_libraryWindow.show(m_library);
-    savePlaylist();
-}
-
-void App::toggleLibrary() {
-    if (m_library.empty()) {
-        m_library = m_playlist;
-    }
-    if (m_library.empty()) return;
-
-    m_libraryWindow.toggle(m_library);
-    m_idle = 0.0f;
-}
-
-void App::updateThumbnails() {
-    if (m_library.empty()) return;
-
-    int first = 0;
-    int last = -1;
-    m_ui.libraryVisibleRange(int(m_library.size()), first, last);
-
-    for (int i = first; i <= last && i < int(m_library.size()); ++i) {
-        m_thumbnails.request(m_library[size_t(i)], 320, 180);
-    }
-
-    int taken = 0;
-    for (int i = first; i <= last && i < int(m_library.size()) && taken < 4; ++i) {
-        Thumbnail thumbnail;
-        if (m_thumbnails.take(m_library[size_t(i)], thumbnail) && thumbnail.width > 0) {
-            m_ui.pushThumbnail(m_library[size_t(i)], thumbnail.width, thumbnail.height,
-                               thumbnail.bgra.data(), thumbnail.width * 4);
-            ++taken;
-        }
-    }
 }
 
 void App::toggleMaximize() {
@@ -3738,9 +3619,9 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
             return 0;
 
         case WM_LBUTTONDBLCLK: {
-            if (!m_fullscreen) {
-                m_mouseDip = toDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+            m_mouseDip = toDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
 
+            if (!m_fullscreen) {
                 if (m_playlistOpen) {
                     const int row = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
                     if (row >= 0 && row < int(m_playlist.size())) {
@@ -3756,7 +3637,12 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                     return 0;
                 }
             }
-            break;
+
+            // Double-click on the video surface toggles play/pause.
+            if (m_ui.hitTest(m_mouseDip.x, m_mouseDip.y) == Hit::None) {
+                resumeOrPlay();
+            }
+            return 0;
         }
 
         case WM_LBUTTONDOWN:
@@ -3808,8 +3694,11 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
 
         case WM_GETMINMAXINFO: {
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-            info->ptMinTrackSize.x = 760;
-            info->ptMinTrackSize.y = 560;
+            // Minimum size is expressed in DIPs; convert to physical pixels so
+            // the chrome stays usable at 125%/150% display scaling.
+            const float minScale = m_dpi / 96.0f;
+            info->ptMinTrackSize.x = int(760.0f * minScale);
+            info->ptMinTrackSize.y = int(560.0f * minScale);
 
             MONITORINFO monitor{};
             monitor.cbSize = sizeof(monitor);

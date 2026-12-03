@@ -6,7 +6,6 @@
 #include <wrl/client.h>
 
 #include <string>
-#include <map>
 #include <utility>
 #include <vector>
 
@@ -54,7 +53,6 @@ enum class ContextAction {
     Next,
     OpenFile,
     OpenFolder,
-    Library,
     Speed,
     Audio,
     Subtitle,
@@ -88,7 +86,6 @@ enum class ContextAction {
     ToggleControlBar,
     ToggleTitleBar,
     TogglePlaylist,
-    ToggleMediaLibrary,
     // Playback: seek actions use id = seconds; SeekStart/End ignore it.
     StepFrame,
     SeekBackward,
@@ -220,13 +217,10 @@ struct UiState {
     std::wstring subtitleTrackLabel;
     int channelMode = 0;
     SettingsAction settingsHover = SettingsAction::None;
-
-    bool showLibrary = false;
-    float libraryAlpha = 0.0f;
-    std::vector<std::wstring> library;
-    int libraryIndex = -1;
-    int libraryHover = -1;
-    float libraryScroll = 0.0f;
+    // Eased 0..1 hover emphasis for panels whose hover target is discrete.
+    float settingsHoverF = 0.0f;
+    float playlistHoverF = 0.0f;
+    float contextHoverF = 0.0f;
 
     bool showMenu = false;
     float menuX = 0.0f;
@@ -310,19 +304,14 @@ public:
     [[nodiscard]] int playlistIndexAt(float x, float y) const;
     [[nodiscard]] int playlistDropIndex(float y, int count) const;
     [[nodiscard]] float playlistMaxScroll(int count) const;
+    // Scroll offset that places the given row near the viewport center.
+    [[nodiscard]] float scrollForIndex(int index, int count) const;
     [[nodiscard]] TitleButton titleButtonAt(float x, float y) const;
     [[nodiscard]] float titleBarHeight() const { return m_titleBarHeight; }
     [[nodiscard]] SettingsAction settingsHit(float x, float y) const;
     [[nodiscard]] bool settingsContains(float x, float y) const;
     // Rect of a settings row's value control, used to anchor its dropdown.
     [[nodiscard]] D2D1_RECT_F settingsControlRect(SettingsAction action) const;
-
-    // Media library.
-    void pushThumbnail(const std::wstring& path, int width, int height,
-                       const uint8_t* pixels, int stride);
-    [[nodiscard]] int libraryIndexAt(float x, float y, int count) const;
-    [[nodiscard]] float libraryMaxScroll(int count) const;
-    void libraryVisibleRange(int count, int& first, int& last) const;
 
     [[nodiscard]] MenuAction menuHit(float x, float y) const;
     [[nodiscard]] bool menuContains(float x, float y) const;
@@ -341,7 +330,6 @@ private:
     void drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s);
     void drawTitleBar(ID2D1DeviceContext* ctx, const UiState& s);
     void drawSettings(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawLibrary(ID2D1DeviceContext* ctx, const UiState& s);
     void drawMenu(ID2D1DeviceContext* ctx, const UiState& s);
     void drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s);
     void drawInfo(ID2D1DeviceContext* ctx, const UiState& s);
@@ -354,6 +342,8 @@ private:
     ComPtr<IDWriteTextFormat> m_fmtIcon;
     ComPtr<IDWriteTextFormat> m_fmtIconSmall;
     ComPtr<IDWriteTextFormat> m_fmtTitle;
+    ComPtr<IDWriteTextFormat> m_fmtBrand;
+    ComPtr<IDWriteTextFormat> m_fmtHero;
     ComPtr<IDWriteTextFormat> m_fmtHint;
     ComPtr<IDWriteTextFormat> m_fmtHeader;
     ComPtr<IDWriteTextFormat> m_fmtRight;
@@ -409,25 +399,6 @@ private:
     float m_playlistAlpha = 0.0f;
     float m_titleBarHeight = 0.0f;
     float m_settingsAlpha = 0.0f;
-
-    struct PendingThumbnail {
-        int width = 0;
-        int height = 0;
-        int stride = 0;
-        std::vector<uint8_t> pixels;
-    };
-    std::map<std::wstring, ComPtr<ID2D1Bitmap1>> m_thumbs;
-    std::map<std::wstring, PendingThumbnail> m_pendingThumbs;
-
-    float m_libraryAlpha = 0.0f;
-    float m_libraryScroll = 0.0f;
-    float m_libraryTop = 0.0f;
-    float m_libraryBottom = 0.0f;
-    float m_libraryMargin = 0.0f;
-    float m_libraryCardWidth = 0.0f;
-    float m_libraryCardHeight = 0.0f;
-    float m_libraryGap = 0.0f;
-    int m_libraryColumns = 1;
 
     D2D1_RECT_F m_menuRect{};
     D2D1_RECT_F m_menuPlay{};

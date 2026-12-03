@@ -24,11 +24,9 @@ set(ZURA_SOURCES
     src/player/NullPlayer.cpp
     src/core/Config.cpp
     src/core/FileAssoc.cpp
-    src/core/Thumbnail.cpp
     src/core/MediaProbe.cpp
     src/core/DragSource.cpp
     src/core/Series.cpp
-    src/ui/LibraryWindow.cpp
 )
 
 if(ZURA_WITH_MPV)

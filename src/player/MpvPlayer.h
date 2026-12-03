@@ -73,6 +73,7 @@ public:
 private:
     MpvPlayer() = default;
     bool initialize(void* d3dDevice);
+    void reloadSubtitleTrack();
     void updateVideo();
     void updateVideoD3D11();
     void updateVideoSoftware();
@@ -95,6 +96,7 @@ private:
     int m_frameHeight = 0;
     std::vector<uint8_t> m_frameBuffer;
     bool m_frameDirty = false;
+    bool m_forceRender = false;
     double m_pendingSeek = -1.0;
     bool m_stopped = false;
 
