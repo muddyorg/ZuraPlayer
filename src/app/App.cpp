@@ -1944,8 +1944,14 @@ void App::buildContextMenu(float x, float y) {
                                  false, 2, false, L""));
     subtitleStyle.push_back(
         leaf(L"减小字号", ContextAction::SubtitleFontSize, true, false, -2));
-    subtitleStyle.push_back(leaf(L"字体：" + m_config.subtitleFont,
-                                 ContextAction::SubtitleFont, true, false, -1, true));
+
+    std::vector<ContextMenuItem> fontItems;
+    for (int i = 0; i < kSubtitleFontCount; ++i) {
+        fontItems.push_back(leaf(kSubtitleFonts[i], ContextAction::SubtitleFont, true,
+                                 m_config.subtitleFont == kSubtitleFonts[i], i));
+    }
+    subtitleStyle.push_back(
+        node(L"字体：" + m_config.subtitleFont, std::move(fontItems), true));
     subtitleStyle.push_back(leaf(L"颜色", ContextAction::SubtitleColor));
     subtitleStyle.push_back(leaf(L"背景", ContextAction::SubtitleBackground, true,
                                  m_config.subtitleBackground));
@@ -2266,8 +2272,6 @@ void App::executeContextItem(const ContextMenuItem& item) {
         case ContextAction::SubtitleFont:
             if (item.id >= 0) {
                 setSubtitleFont(item.id);
-            } else {
-                handleSettingsAction(SettingsAction::FontFamily);
             }
             break;
         case ContextAction::SubtitleColor:

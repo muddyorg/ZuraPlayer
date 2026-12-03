@@ -379,7 +379,9 @@ void Ui::drawTitleBar(ID2D1DeviceContext* ctx, const UiState& s) {
                                   tile.Get());
 
         ComPtr<ID2D1SolidColorBrush> tileBorder;
-        ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.55f * m_alpha), &tileBorder);
+        // The title bar is always visible; do not tie its border to the
+        // auto-hiding control bar's alpha.
+        ctx->CreateSolidColorBrush(theme::rgb(m_accent, 0.55f), &tileBorder);
         ctx->DrawRoundedRectangle(D2D1::RoundedRect(markRect, theme::rSm, theme::rSm),
                                   tileBorder.Get(), 1.0f);
 
@@ -487,15 +489,15 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
                        DWRITE_MEASURING_MODE_NATURAL);
     };
 
-    // Cycling value pill used by the playback column.
+    // Combo-box value pill. Keep the base fill visible at rest; the eased hover
+    // value only adds emphasis on top of it.
     auto pill = [&](const D2D1_RECT_F& rect, const std::wstring& value,
                     SettingsAction action) {
         const bool hover = s.settingsHover == action;
+        const float alpha = theme::kHoverAlpha +
+                            (hover ? 0.08f * s.settingsHoverF : 0.0f);
         ComPtr<ID2D1SolidColorBrush> background;
-        const float f = s.settingsHoverF;
-        ctx->CreateSolidColorBrush(
-            theme::rgb(0xFFFFFF, (hover ? theme::kHoverStrongAlpha : theme::kHoverAlpha) * f * a),
-            &background);
+        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, alpha * a), &background);
         ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), background.Get());
 
         ComPtr<ID2D1SolidColorBrush> text;
@@ -538,9 +540,9 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
         auto button = [&](const D2D1_RECT_F& rect, const wchar_t* glyph,
                           SettingsAction action) {
             const bool hover = s.settingsHover == action;
+            const float alpha = 0.10f + (hover ? 0.10f * s.settingsHoverF : 0.0f);
             ComPtr<ID2D1SolidColorBrush> background;
-            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.20f : 0.10f) * s.settingsHoverF * a),
-                                       &background);
+            ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, alpha * a), &background);
             ctx->FillRoundedRectangle(D2D1::RoundedRect(rect, theme::rSm, theme::rSm), background.Get());
 
             ComPtr<ID2D1SolidColorBrush> text;
@@ -605,9 +607,9 @@ void Ui::drawSettings(ID2D1DeviceContext* ctx, const UiState& s) {
     label(L"文件关联", m_settingsAssociation);
     {
         const bool hover = s.settingsHover == SettingsAction::Association;
+        const float alpha = 0.10f + (hover ? 0.08f * s.settingsHoverF : 0.0f);
         ComPtr<ID2D1SolidColorBrush> background;
-        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, (hover ? 0.18f : 0.10f) * s.settingsHoverF * a),
-                                   &background);
+        ctx->CreateSolidColorBrush(theme::rgb(0xFFFFFF, alpha * a), &background);
         ctx->FillRoundedRectangle(D2D1::RoundedRect(m_settingsAssociation, theme::rSm, theme::rSm),
                                   background.Get());
 
@@ -745,26 +747,50 @@ void Ui::drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s) {
 
         const float infoRight = row.right - 14.0f;
         float infoLeft = infoRight;
+
+        // Right column: duration, then the watched percentage. Both are drawn
+        // right-aligned in one line so the compact 32 DIP rows stay readable.
+        const double duration =
+            i < int(s.playlistDurations.size()) ? s.playlistDurations[size_t(i)] : 0.0;
+        std::wstring percent;
         if (progress >= 0.0f) {
             wchar_t buffer[32]{};
             swprintf_s(buffer, 32, L"%d%%", int(progress * 100.0f + 0.5f));
-            const std::wstring percent = buffer;
-            const float infoWidth = textWidth(m_dwrite.Get(), m_fmtRight.Get(), percent);
+            percent = buffer;
+        }
+
+        if (duration > 0.5) {
+            std::wstring info = formatTime(duration);
+            if (!percent.empty()) {
+                info += L"  ";
+                info += percent;
+            }
+
+            const float infoWidth = textWidth(m_dwrite.Get(), m_fmtRight.Get(), info);
             infoLeft = infoRight - infoWidth;
 
-            ComPtr<ID2D1SolidColorBrush> accent;
-            ctx->CreateSolidColorBrush(
-                theme::rgb(progress > 0.01f ? m_accentHi : theme::textDim,
-                           0.92f * a * rowAlpha),
-                &accent);
-            ctx->DrawTextW(percent.c_str(), (UINT32)percent.size(), m_fmtRight.Get(),
-                           D2D1::RectF(infoLeft, row.top, infoRight, row.bottom), accent.Get(),
+            ComPtr<ID2D1SolidColorBrush> dim;
+            ctx->CreateSolidColorBrush(theme::rgb(theme::textDim, 0.78f * a * rowAlpha), &dim);
+            ctx->DrawTextW(info.c_str(), (UINT32)info.size(), m_fmtRight.Get(),
+                           D2D1::RectF(infoLeft, row.top, infoRight, row.bottom), dim.Get(),
                            D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
+
+            if (!percent.empty()) {
+                ComPtr<ID2D1SolidColorBrush> accent;
+                ctx->CreateSolidColorBrush(
+                    theme::rgb(progress > 0.01f ? m_accentHi : theme::textDim,
+                               0.92f * a * rowAlpha),
+                    &accent);
+                ctx->DrawTextW(percent.c_str(), (UINT32)percent.size(), m_fmtRight.Get(),
+                               D2D1::RectF(infoLeft, row.top, infoRight, row.bottom),
+                               accent.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP,
+                               DWRITE_MEASURING_MODE_NATURAL);
+            }
         }
 
         const std::wstring& name = s.playlist[size_t(i)];
         ctx->DrawTextW(name.c_str(), (UINT32)name.size(), m_fmtBody.Get(),
-                       D2D1::RectF(row.left + 16.0f, row.top, infoLeft - 12.0f, row.bottom),
+                       D2D1::RectF(row.left + 16.0f, row.top, infoLeft - 10.0f, row.bottom),
                        text.Get(), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL);
     }
 
