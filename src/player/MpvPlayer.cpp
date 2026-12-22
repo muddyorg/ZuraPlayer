@@ -5,15 +5,42 @@
 
 #include <mpv/client.h>
 #include <mpv/render.h>
+#ifdef _WIN32
 #include <mpv/render_d3d11.h>
+#else
+#include <mpv/render_gl.h>
+#include <GL/gl.h>
+#include "gfx/GLContext.h"
+#endif
 
 #include <algorithm>
 #include <cstdarg>
 #include <cstdio>
+#include <cwchar>
 #include <filesystem>
 #include <string>
 
 #include <cstring>
+
+#include "platform/Pal.h"
+
+// GL enums used by the OpenGL render target; kept local so the player does not
+// depend on glext.h being pulled in by <GL/gl.h>.
+#ifndef GL_FRAMEBUFFER
+#define GL_FRAMEBUFFER 0x8D40
+#endif
+#ifndef GL_FRAMEBUFFER_COMPLETE
+#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
+#endif
+#ifndef GL_COLOR_ATTACHMENT0
+#define GL_COLOR_ATTACHMENT0 0x8CE0
+#endif
+#ifndef GL_RGBA8
+#define GL_RGBA8 0x8058
+#endif
+#ifndef GL_CLAMP_TO_EDGE
+#define GL_CLAMP_TO_EDGE 0x812F
+#endif
 
 namespace {
 
@@ -21,11 +48,25 @@ std::wstring formatText(const wchar_t* format, ...) {
     wchar_t buffer[512]{};
     va_list args;
     va_start(args, format);
+#ifdef _WIN32
     _vsnwprintf_s(buffer, 512, _TRUNCATE, format, args);
+#else
+    vswprintf(buffer, 512, format, args);
+#endif
     va_end(args);
     return buffer;
 }
 
+std::string toUtf8(const std::wstring& text) {
+    return pal::toUtf8(text);
+}
+
+std::wstring fromUtf8(const char* text) {
+    if (!text) return {};
+    return pal::fromUtf8(std::string(text));
+}
+
+#ifdef _WIN32
 std::wstring win32ErrorText(DWORD code) {
     wchar_t* buffer = nullptr;
     const DWORD length = FormatMessageW(
@@ -44,30 +85,12 @@ std::wstring win32ErrorText(DWORD code) {
     return text;
 }
 
-std::string toUtf8(const std::wstring& text) {
-    if (text.empty()) return {};
-    const int length = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()),
-                                           nullptr, 0, nullptr, nullptr);
-    std::string out(size_t(length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), out.data(), length,
-                        nullptr, nullptr);
-    return out;
-}
-
-std::wstring fromUtf8(const char* text) {
-    if (!text) return {};
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
-    if (length <= 1) return {};
-    std::wstring out(size_t(length - 1), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text, -1, out.data(), length);
-    return out;
-}
-
 template <typename Fn>
 bool resolve(HMODULE module, Fn& fn, const char* name) {
     fn = reinterpret_cast<Fn>(GetProcAddress(module, name));
     return fn != nullptr;
 }
+#endif  // _WIN32
 
 void parseTracks(const mpv_node& root, std::vector<TrackInfo>& audio,
                  std::vector<TrackInfo>& subtitles) {
@@ -120,7 +143,9 @@ void parseTracks(const mpv_node& root, std::vector<TrackInfo>& audio,
 }  // namespace
 
 struct MpvPlayer::Api {
+#ifdef _WIN32
     HMODULE module = nullptr;
+#endif
 
     using p_create = mpv_handle* (*)();
     using p_initialize = int (*)(mpv_handle*);
@@ -167,15 +192,83 @@ struct MpvPlayer::Api {
     p_free_node_contents free_node_contents = nullptr;
 };
 
-std::unique_ptr<MpvPlayer> MpvPlayer::create(void* d3dDevice, std::wstring* error) {
+#ifndef _WIN32
+// OpenGL render target owned by the player (Linux). mpv renders into the FBO
+// and the renderer composites `texture`; every GL entry point is resolved
+// through the context callback handed over by the renderer.
+struct MpvPlayer::GlState {
+    gfx::GLContext context;
+
+    using p_gen_textures = void (*)(GLsizei, GLuint*);
+    using p_delete_textures = void (*)(GLsizei, const GLuint*);
+    using p_bind_texture = void (*)(GLenum, GLuint);
+    using p_tex_image_2d = void (*)(GLenum, GLint, GLint, GLsizei, GLsizei, GLint, GLenum,
+                                    GLenum, const void*);
+    using p_tex_parameter_i = void (*)(GLenum, GLenum, GLint);
+    using p_gen_framebuffers = void (*)(GLsizei, GLuint*);
+    using p_delete_framebuffers = void (*)(GLsizei, const GLuint*);
+    using p_bind_framebuffer = void (*)(GLenum, GLuint);
+    using p_framebuffer_texture_2d = void (*)(GLenum, GLenum, GLenum, GLuint, GLint);
+    using p_check_framebuffer_status = GLenum (*)(GLenum);
+
+    p_gen_textures gen_textures = nullptr;
+    p_delete_textures delete_textures = nullptr;
+    p_bind_texture bind_texture = nullptr;
+    p_tex_image_2d tex_image_2d = nullptr;
+    p_tex_parameter_i tex_parameter_i = nullptr;
+    p_gen_framebuffers gen_framebuffers = nullptr;
+    p_delete_framebuffers delete_framebuffers = nullptr;
+    p_bind_framebuffer bind_framebuffer = nullptr;
+    p_framebuffer_texture_2d framebuffer_texture_2d = nullptr;
+    p_check_framebuffer_status check_framebuffer_status = nullptr;
+
+    GLuint texture = 0;
+    GLuint fbo = 0;
+
+    bool load() {
+        if (!context.getProcAddress) return false;
+        void* userdata = context.userdata;
+        auto get = [&](const char* name) {
+            return context.getProcAddress(userdata, name);
+        };
+        gen_textures = reinterpret_cast<p_gen_textures>(get("glGenTextures"));
+        delete_textures = reinterpret_cast<p_delete_textures>(get("glDeleteTextures"));
+        bind_texture = reinterpret_cast<p_bind_texture>(get("glBindTexture"));
+        tex_image_2d = reinterpret_cast<p_tex_image_2d>(get("glTexImage2D"));
+        tex_parameter_i = reinterpret_cast<p_tex_parameter_i>(get("glTexParameteri"));
+        gen_framebuffers = reinterpret_cast<p_gen_framebuffers>(get("glGenFramebuffers"));
+        delete_framebuffers = reinterpret_cast<p_delete_framebuffers>(get("glDeleteFramebuffers"));
+        bind_framebuffer = reinterpret_cast<p_bind_framebuffer>(get("glBindFramebuffer"));
+        framebuffer_texture_2d =
+            reinterpret_cast<p_framebuffer_texture_2d>(get("glFramebufferTexture2D"));
+        check_framebuffer_status =
+            reinterpret_cast<p_check_framebuffer_status>(get("glCheckFramebufferStatus"));
+        return gen_textures && delete_textures && bind_texture && tex_image_2d &&
+               tex_parameter_i && gen_framebuffers && delete_framebuffers &&
+               bind_framebuffer && framebuffer_texture_2d && check_framebuffer_status;
+    }
+
+    void releaseTextures() {
+        if (delete_framebuffers && fbo) delete_framebuffers(1, &fbo);
+        if (delete_textures && texture) delete_textures(1, &texture);
+        fbo = 0;
+        texture = 0;
+    }
+};
+#endif  // !_WIN32
+
+std::unique_ptr<MpvPlayer> MpvPlayer::create(void* videoDevice, std::wstring* error) {
     auto player = std::unique_ptr<MpvPlayer>(new MpvPlayer());
-    if (!player->initialize(d3dDevice, error)) {
+    if (!player->initialize(videoDevice, error)) {
         return nullptr;
     }
     return player;
 }
 
 MpvPlayer::~MpvPlayer() {
+#ifndef _WIN32
+    if (m_gl) m_gl->releaseTextures();
+#endif
     if (m_renderCtx && m_api && m_api->render_free) {
         m_api->render_free(m_renderCtx);
     }
@@ -184,17 +277,20 @@ MpvPlayer::~MpvPlayer() {
         m_api->terminate_destroy(m_mpv);
     }
     m_mpv = nullptr;
+#ifdef _WIN32
     if (m_api && m_api->module) {
         FreeLibrary(m_api->module);
     }
+#endif
 }
 
-bool MpvPlayer::initialize(void* d3dDevice, std::wstring* error) {
-    if (d3dDevice) {
-        m_device = static_cast<ID3D11Device*>(d3dDevice);
-    }
-
+bool MpvPlayer::initialize(void* videoDevice, std::wstring* error) {
     m_api = std::make_unique<Api>();
+
+#ifdef _WIN32
+    if (videoDevice) {
+        m_device = static_cast<ID3D11Device*>(videoDevice);
+    }
 
     const wchar_t* candidates[] = {L"libmpv-2.dll", L"mpv-2.dll", L"libmpv.dll"};
     DWORD loadError = 0;
@@ -248,6 +344,35 @@ bool MpvPlayer::initialize(void* d3dDevice, std::wstring* error) {
     resolve(module, m_api->render_free, "mpv_render_context_free");
     resolve(module, m_api->observe_property, "mpv_observe_property");
     resolve(module, m_api->free_node_contents, "mpv_free_node_contents");
+#else
+    if (videoDevice) {
+        m_gl = std::make_unique<GlState>();
+        m_gl->context = *static_cast<gfx::GLContext*>(videoDevice);
+    }
+
+    // Linux links libmpv directly, so the symbol table is filled statically.
+    m_api->create = &mpv_create;
+    m_api->initialize = &mpv_initialize;
+    m_api->set_option_string = &mpv_set_option_string;
+    m_api->set_property_string = &mpv_set_property_string;
+    m_api->get_property = &mpv_get_property;
+    m_api->set_property = &mpv_set_property;
+    m_api->command = &mpv_command;
+    m_api->wait_event = &mpv_wait_event;
+    m_api->terminate_destroy = &mpv_terminate_destroy;
+    m_api->free_memory = &mpv_free;
+    m_api->error_string = &mpv_error_string;
+    m_api->client_api_version = &mpv_client_api_version;
+
+    m_api->render_create = &mpv_render_context_create;
+    m_api->render_update = &mpv_render_context_update;
+    m_api->render_render = &mpv_render_context_render;
+    m_api->render_report_swap = &mpv_render_context_report_swap;
+    m_api->render_free = &mpv_render_context_free;
+
+    m_api->observe_property = &mpv_observe_property;
+    m_api->free_node_contents = &mpv_free_node_contents;
+#endif
 
     m_mpv = m_api->create();
     if (!m_mpv) {
@@ -289,6 +414,7 @@ bool MpvPlayer::initialize(void* d3dDevice, std::wstring* error) {
     const bool canRender = m_api->render_create && m_api->render_update &&
                            m_api->render_render && m_api->render_free;
 
+#ifdef _WIN32
     if (canRender && m_device) {
         mpv_d3d11_init_params init{m_device.Get()};
         mpv_render_param params[] = {
@@ -302,6 +428,22 @@ bool MpvPlayer::initialize(void* d3dDevice, std::wstring* error) {
             m_renderCtx = nullptr;
         }
     }
+#else
+    if (canRender && m_gl && m_gl->load()) {
+        mpv_opengl_init_params init{m_gl->context.getProcAddress, m_gl->context.userdata};
+        mpv_render_param params[] = {
+            {MPV_RENDER_PARAM_API_TYPE,
+             const_cast<char*>(MPV_RENDER_API_TYPE_OPENGL)},
+            {MPV_RENDER_PARAM_OPENGL_INIT_PARAMS, &init},
+            {MPV_RENDER_PARAM_INVALID, nullptr},
+        };
+        if (m_api->render_create(&m_renderCtx, m_mpv, params) >= 0) {
+            m_useGL = true;
+        } else {
+            m_renderCtx = nullptr;
+        }
+    }
+#endif
 
     if (canRender && !m_renderCtx) {
         mpv_render_param params[] = {
@@ -377,9 +519,15 @@ void MpvPlayer::stop() {
     m_snap.state = PlayState::Idle;
 
     m_pendingSeek = -1.0;
+#ifdef _WIN32
     m_texture.Reset();
     m_textureWidth = 0;
     m_textureHeight = 0;
+#else
+    if (m_gl) m_gl->releaseTextures();
+    m_glWidth = 0;
+    m_glHeight = 0;
+#endif
     m_frameBuffer.clear();
     m_frameWidth = 0;
     m_frameHeight = 0;
@@ -497,13 +645,22 @@ void MpvPlayer::tick() {
 
 void MpvPlayer::updateVideo() {
     if (!m_renderCtx || !m_mpv) return;
+#ifdef _WIN32
     if (m_useD3D11) {
         updateVideoD3D11();
     } else {
         updateVideoSoftware();
     }
+#else
+    if (m_useGL) {
+        updateVideoGL();
+    } else {
+        updateVideoSoftware();
+    }
+#endif
 }
 
+#ifdef _WIN32
 void MpvPlayer::updateVideoD3D11() {
     int64_t width = 0;
     int64_t height = 0;
@@ -549,6 +706,62 @@ void MpvPlayer::updateVideoD3D11() {
         m_forceRender = false;
     }
 }
+#else
+void MpvPlayer::updateVideoGL() {
+    int64_t width = 0;
+    int64_t height = 0;
+    m_api->get_property(m_mpv, "dwidth", MPV_FORMAT_INT64, &width);
+    m_api->get_property(m_mpv, "dheight", MPV_FORMAT_INT64, &height);
+    if (width <= 0 || height <= 0 || !m_gl) return;
+
+    const bool resized = (int(width) != m_glWidth || int(height) != m_glHeight);
+    if (resized) {
+        m_gl->releaseTextures();
+        m_gl->gen_textures(1, &m_gl->texture);
+        m_gl->bind_texture(GL_TEXTURE_2D, m_gl->texture);
+        m_gl->tex_image_2d(GL_TEXTURE_2D, 0, GL_RGBA8, GLsizei(width), GLsizei(height), 0,
+                           GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        m_gl->tex_parameter_i(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        m_gl->tex_parameter_i(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        m_gl->tex_parameter_i(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        m_gl->tex_parameter_i(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        m_gl->gen_framebuffers(1, &m_gl->fbo);
+        m_gl->bind_framebuffer(GL_FRAMEBUFFER, m_gl->fbo);
+        m_gl->framebuffer_texture_2d(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D,
+                                     m_gl->texture, 0);
+        const bool complete =
+            m_gl->check_framebuffer_status(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
+        m_gl->bind_framebuffer(GL_FRAMEBUFFER, 0);
+        m_gl->bind_texture(GL_TEXTURE_2D, 0);
+        if (!complete) {
+            m_gl->releaseTextures();
+            return;
+        }
+        m_glWidth = int(width);
+        m_glHeight = int(height);
+    }
+
+    const uint64_t flags = m_api->render_update(m_renderCtx);
+    if (!resized && !m_forceRender && !(flags & MPV_RENDER_UPDATE_FRAME)) return;
+
+    mpv_opengl_fbo fbo{int(m_gl->fbo), m_glWidth, m_glHeight};
+    int flip = 0;
+    mpv_render_param params[] = {
+        {MPV_RENDER_PARAM_OPENGL_FBO, &fbo},
+        {MPV_RENDER_PARAM_FLIP_Y, &flip},
+        {MPV_RENDER_PARAM_INVALID, nullptr},
+    };
+
+    if (m_api->render_render(m_renderCtx, params) >= 0) {
+        if (m_api->render_report_swap) {
+            m_api->render_report_swap(m_renderCtx);
+        }
+        m_gl->bind_framebuffer(GL_FRAMEBUFFER, 0);
+        m_frameDirty = true;
+        m_forceRender = false;
+    }
+}
+#endif  // _WIN32
 
 void MpvPlayer::updateVideoSoftware() {
     int64_t width = 0;
@@ -592,9 +805,16 @@ VideoFrame MpvPlayer::videoFrame() {
     }
     m_frameDirty = false;
 
+#ifdef _WIN32
     if (m_useD3D11 && m_texture) {
         return VideoFrame{nullptr, m_textureWidth, m_textureHeight, 0, true, m_texture.Get()};
     }
+#else
+    if (m_useGL && m_gl && m_gl->texture != 0) {
+        return VideoFrame{nullptr, m_glWidth, m_glHeight, 0, true,
+                          reinterpret_cast<void*>(static_cast<uintptr_t>(m_gl->texture))};
+    }
+#endif
     if (m_frameBuffer.empty()) {
         return {};
     }
@@ -763,7 +983,11 @@ void MpvPlayer::setHardwareDecoding(HwDecMode mode) {
     const char* value = "auto-safe";
     switch (mode) {
         case HwDecMode::D3D11VA:
+#ifdef _WIN32
             value = "d3d11va";
+#else
+            value = "vaapi";
+#endif
             break;
         case HwDecMode::Software:
             value = "no";
@@ -871,10 +1095,15 @@ MediaInfo MpvPlayer::mediaInfo() const {
 }
 
 std::wstring MpvPlayer::backendName() const {
+#ifdef _WIN32
     return tr(Str::Backend_MpvD3D11);
+#else
+    return tr(Str::Backend_MpvGL);
+#endif
 }
 
 void MpvPlayer::setOutputFormat(PixelFormat format) {
+#ifdef _WIN32
     const DXGI_FORMAT target = format == PixelFormat::Rgb10A2
                                    ? DXGI_FORMAT_R10G10B10A2_UNORM
                                    : DXGI_FORMAT_B8G8R8A8_UNORM;
@@ -889,6 +1118,10 @@ void MpvPlayer::setOutputFormat(PixelFormat format) {
         m_api->set_property_string(m_mpv, "target-colorspace-hint",
                                    target == DXGI_FORMAT_R10G10B10A2_UNORM ? "yes" : "no");
     }
+#else
+    // Linux renderer is SDR only for now; HDR output is out of scope.
+    (void)format;
+#endif
 }
 
 void MpvPlayer::reloadSubtitleTrack() {

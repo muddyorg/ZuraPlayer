@@ -8,8 +8,9 @@
 // valid until the next tick.
 //
 // GPU path: `texture` is an ID3D11Texture2D rendered into directly by libmpv's
-// D3D11 backend (zero copy). The texture is owned by the backend and stays
-// valid across frames until the video size changes.
+// D3D11 backend (zero copy) on Windows, or the GLuint name of the OpenGL
+// texture holding the frame on Linux (cast into void*). The texture is owned
+// by the backend and stays valid across frames until the video size changes.
 struct VideoFrame {
     const uint8_t* pixels = nullptr;
     int width = 0;
