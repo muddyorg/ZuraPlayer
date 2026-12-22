@@ -120,8 +120,8 @@ elseif(APPLE)
         "macOS 后端尚未实现。已完成：PAL 抽象层 + core 层去 Windows 化。"
         "剩余工作见 docs/跨平台移植方案.md（M3 Painter / M4 视频输出）。")
 else()
-    # Linux: PAL + SDL window backend + Skia painter are in place; the shell
-    # still needs RendererSkia (video + UI compositing) and the entry point.
+    # Linux: PAL + SDL window backend + Skia painter/RendererSkia are in place;
+    # the shell still needs the portable entry point and the DragSource split.
     find_package(unofficial-skia CONFIG REQUIRED)
     list(APPEND ZURA_PLATFORM_SOURCES
         src/platform/PalLinux.cpp
@@ -130,11 +130,21 @@ else()
         src/platform/WindowSDL.h
         src/gfx/PainterSkia.cpp
         src/gfx/PainterSkia.h
+        src/gfx/GLContext.h
+    )
+    list(APPEND ZURA_SHELL_SOURCES
+        src/main.cpp
+        src/app/App.cpp
+        src/gfx/Renderer.h
+        src/gfx/RendererSkia.cpp
+        src/gfx/RendererSkia.h
+        src/gfx/Painter.h
+        src/ui/Ui.cpp
     )
     message(FATAL_ERROR
-        "Linux 外壳尚未完成（当前仅 Windows 可完整构建）。"
-        "已完成：PAL 抽象层、core 层去 Windows 化、IWindow + SDL3 后端、Painter 接口 + Skia 后端；"
-        "剩余 RendererSkia（视频 + UI 合成）、mpv OpenGL 输出、Linux 入口点与拖出。"
+        "Linux 外壳还差入口点与拖出（第 4 步）：当前 main.cpp 仍是 Win32 入口，"
+        "App.cpp 仍直接包含 core/DragSource.h。"
+        "已完成：PAL、IWindow + SDL3、Painter + Skia、RendererSkia、mpv OpenGL 输出。"
         "详见 docs/跨平台移植方案.md。")
 endif()
 
@@ -204,6 +214,8 @@ if(WIN32)
         user32
         gdi32
     )
+else()
+    target_link_libraries(ZuraPlayer PRIVATE unofficial::skia::skia)
 endif()
 
 if(ZURA_WITH_MPV)

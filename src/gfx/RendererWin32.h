@@ -25,7 +25,8 @@ namespace gfx {
 // own cadence without ever waiting on the video layer.
 class RendererWin32 final : public Renderer {
 public:
-    bool init(void* nativeWindow, int width, int height, float dpi) override;
+    bool init(void* nativeWindow, void* toolkitWindow, int width, int height,
+              float dpi) override;
     void resize(int width, int height) override;
     void render(const UiState& state, const VideoFrame& video, float dpi, Ui& ui) override;
     void shutdown() override;

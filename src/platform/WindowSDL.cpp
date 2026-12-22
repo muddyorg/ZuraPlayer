@@ -106,6 +106,10 @@ bool WindowSdl::create(const WindowDesc& desc, WindowEvents& events) {
     // be drawn before it appears (matches the Win32 backend).
     SDL_WindowFlags flags = SDL_WINDOW_BORDERLESS | SDL_WINDOW_RESIZABLE |
                             SDL_WINDOW_HIGH_PIXEL_DENSITY | SDL_WINDOW_HIDDEN;
+#if !defined(_WIN32)
+    // Linux RendererSkia draws through an OpenGL context owned by SDL.
+    flags |= SDL_WINDOW_OPENGL;
+#endif
 
     // desc sizes are physical pixels; SDL wants points.
     const SDL_DisplayID primary = SDL_GetPrimaryDisplay();

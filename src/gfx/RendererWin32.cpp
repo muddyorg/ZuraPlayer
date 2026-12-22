@@ -10,7 +10,9 @@
 
 namespace gfx {
 
-bool RendererWin32::init(void* nativeWindow, int width, int height, float dpi) {
+bool RendererWin32::init(void* nativeWindow, void* toolkitWindow, int width, int height,
+                         float dpi) {
+    (void)toolkitWindow;
     (void)dpi;
     m_hwnd = static_cast<HWND>(nativeWindow);
     m_width = width > 0 ? width : 1;

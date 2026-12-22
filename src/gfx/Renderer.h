@@ -24,9 +24,12 @@ class Renderer {
 public:
     virtual ~Renderer() = default;
 
-    // nativeWindow is the platform window handle (HWND / SDL_Window*), kept as
-    // void* so this header stays platform-neutral.
-    virtual bool init(void* nativeWindow, int width, int height, float dpi) = 0;
+    // nativeWindow is the OS window handle (HWND on Windows, XID on X11);
+    // toolkitWindow is the windowing toolkit's own handle (SDL_Window* for the
+    // SDL backend, nullptr on Win32). Both are void* so this header stays
+    // platform-neutral.
+    virtual bool init(void* nativeWindow, void* toolkitWindow, int width, int height,
+                      float dpi) = 0;
     virtual void resize(int width, int height) = 0;
     virtual void render(const UiState& state, const VideoFrame& video, float dpi, Ui& ui) = 0;
     virtual void shutdown() = 0;

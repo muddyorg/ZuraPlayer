@@ -93,7 +93,8 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
     int clientHeight = 0;
     m_window->clientSize(clientWidth, clientHeight);
 
-    if (!m_renderer->init(m_window->nativeHandle(), clientWidth, clientHeight, m_dpi)) {
+    if (!m_renderer->init(m_window->nativeHandle(), m_window->toolkitHandle(), clientWidth,
+                          clientHeight, m_dpi)) {
         return false;
     }
 
