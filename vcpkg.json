@@ -1,0 +1,16 @@
+{
+  "$schema": "https://raw.githubusercontent.com/microsoft/vcpkg-tool/main/docs/vcpkg.schema.json",
+  "name": "zuraplayer",
+  "version-string": "0.1.0",
+  "description": "Cross-platform self-drawn video player",
+  "dependencies": [
+    {
+      "name": "skia",
+      "platform": "!windows"
+    },
+    {
+      "name": "sdl3",
+      "platform": "!windows"
+    }
+  ]
+}

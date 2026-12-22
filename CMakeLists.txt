@@ -112,18 +112,21 @@ elseif(APPLE)
         "macOS 后端尚未实现。已完成：PAL 抽象层 + core 层去 Windows 化。"
         "剩余工作见 docs/跨平台移植方案.md（M3 Painter / M4 视频输出）。")
 else()
-    # Linux: PAL + SDL window backend are in place; the shell still needs a
-    # Painter backend (Skia) and the mpv OpenGL output path.
+    # Linux: PAL + SDL window backend + Skia painter are in place; the shell
+    # still needs RendererSkia (video + UI compositing) and the entry point.
+    find_package(unofficial-skia CONFIG REQUIRED)
     list(APPEND ZURA_PLATFORM_SOURCES
         src/platform/PalLinux.cpp
         src/platform/Window.h
         src/platform/WindowSDL.cpp
         src/platform/WindowSDL.h
+        src/gfx/PainterSkia.cpp
+        src/gfx/PainterSkia.h
     )
     message(FATAL_ERROR
         "Linux 外壳尚未完成（当前仅 Windows 可完整构建）。"
-        "已完成：PAL 抽象层、core 层去 Windows 化、IWindow + SDL3 后端、Painter 接口；"
-        "剩余 M3-Linux Painter(Skia) / M4 视频输出(mpv OpenGL) / M5 打包。"
+        "已完成：PAL 抽象层、core 层去 Windows 化、IWindow + SDL3 后端、Painter 接口 + Skia 后端；"
+        "剩余 RendererSkia（视频 + UI 合成）、mpv OpenGL 输出、Linux 入口点与拖出。"
         "详见 docs/跨平台移植方案.md。")
 endif()
 

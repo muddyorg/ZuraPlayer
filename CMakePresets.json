@@ -10,11 +10,13 @@
     },
     {
       "name": "linux-gcc",
-      "displayName": "Linux x64 (GCC, Release)",
+      "displayName": "Linux x64 (GCC, Release, vcpkg)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux-gcc",
       "cacheVariables": {
-        "CMAKE_BUILD_TYPE": "Release"
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-linux"
       },
       "condition": {
         "type": "equals",
@@ -24,12 +26,14 @@
     },
     {
       "name": "linux-clang",
-      "displayName": "Linux x64 (Clang, RelWithDebInfo)",
+      "displayName": "Linux x64 (Clang, RelWithDebInfo, vcpkg)",
       "generator": "Ninja",
       "binaryDir": "${sourceDir}/build/linux-clang",
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo",
-        "CMAKE_CXX_COMPILER": "clang++"
+        "CMAKE_CXX_COMPILER": "clang++",
+        "CMAKE_TOOLCHAIN_FILE": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+        "VCPKG_TARGET_TRIPLET": "x64-linux"
       },
       "condition": {
         "type": "equals",
