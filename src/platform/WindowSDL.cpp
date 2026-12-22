@@ -16,6 +16,7 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include "core/DragSource.h"
 #endif
 
 namespace platform {
@@ -223,6 +224,20 @@ void* WindowSdl::nativeHandle() const {
                                   SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)));
     }
     return nullptr;
+#endif
+}
+
+bool WindowSdl::beginDrag(const std::vector<std::wstring>& paths) {
+#if defined(_WIN32)
+    if (!m_window) return false;
+    void* hwnd = SDL_GetPointerProperty(SDL_GetWindowProperties(m_window),
+                                        SDL_PROP_WINDOW_WIN32_HWND_POINTER, nullptr);
+    if (!hwnd) return false;
+    return startFileDrag(hwnd, paths);
+#else
+    // Linux drag-out (XDND) is not implemented yet; see docs/跨平台移植方案.md.
+    (void)paths;
+    return false;
 #endif
 }
 

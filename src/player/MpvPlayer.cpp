@@ -9,8 +9,27 @@
 #include <mpv/render_d3d11.h>
 #else
 #include <mpv/render_gl.h>
-#include <GL/gl.h>
 #include "gfx/GLContext.h"
+
+// Minimal GL types/constants for the OpenGL render target; keeps the player
+// free of system GL headers (same approach as RendererSkia).
+using GLenum = unsigned int;
+using GLuint = unsigned int;
+using GLint = int;
+using GLsizei = int;
+constexpr GLenum GL_TEXTURE_2D = 0x0DE1;
+constexpr GLint GL_RGBA8 = 0x8058;
+constexpr GLenum GL_RGBA = 0x1908;
+constexpr GLenum GL_UNSIGNED_BYTE = 0x1401;
+constexpr GLenum GL_TEXTURE_MIN_FILTER = 0x2801;
+constexpr GLenum GL_TEXTURE_MAG_FILTER = 0x2800;
+constexpr GLenum GL_TEXTURE_WRAP_S = 0x2802;
+constexpr GLenum GL_TEXTURE_WRAP_T = 0x2803;
+constexpr GLint GL_LINEAR = 0x2601;
+constexpr GLint GL_CLAMP_TO_EDGE = 0x812F;
+constexpr GLenum GL_FRAMEBUFFER = 0x8D40;
+constexpr GLenum GL_FRAMEBUFFER_COMPLETE = 0x8CD5;
+constexpr GLenum GL_COLOR_ATTACHMENT0 = 0x8CE0;
 #endif
 
 #include <algorithm>
@@ -23,24 +42,6 @@
 #include <cstring>
 
 #include "platform/Pal.h"
-
-// GL enums used by the OpenGL render target; kept local so the player does not
-// depend on glext.h being pulled in by <GL/gl.h>.
-#ifndef GL_FRAMEBUFFER
-#define GL_FRAMEBUFFER 0x8D40
-#endif
-#ifndef GL_FRAMEBUFFER_COMPLETE
-#define GL_FRAMEBUFFER_COMPLETE 0x8CD5
-#endif
-#ifndef GL_COLOR_ATTACHMENT0
-#define GL_COLOR_ATTACHMENT0 0x8CE0
-#endif
-#ifndef GL_RGBA8
-#define GL_RGBA8 0x8058
-#endif
-#ifndef GL_CLAMP_TO_EDGE
-#define GL_CLAMP_TO_EDGE 0x812F
-#endif
 
 namespace {
 

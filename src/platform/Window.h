@@ -194,6 +194,11 @@ public:
     // Opaque native handle (HWND on Windows). Only the platform-specific
     // shell (D3D11 swap chain, OLE drag source) may use it.
     virtual void* nativeHandle() const = 0;
+
+    // Drags the given files out to other applications (OLE on Windows, XDND on
+    // X11). Blocks until dropped or cancelled; returns true when the drag was
+    // accepted.
+    virtual bool beginDrag(const std::vector<std::wstring>& paths) = 0;
     // Handle of the windowing toolkit itself (SDL_Window* for the SDL backend),
     // for backends that draw through the toolkit instead of the OS API.
     virtual void* toolkitHandle() const { return nullptr; }

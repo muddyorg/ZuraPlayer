@@ -22,16 +22,32 @@ endif()
 message(STATUS "ZuraPlayer: window backend = ${ZURA_WINDOW_BACKEND}")
 
 # libmpv is the real playback backend; NullPlayer alone cannot play anything
-# (it only simulates a timeline). Require the headers on Windows so a fresh
+# (it only simulates a timeline). Require it on every platform so a fresh
 # checkout fails with an actionable message instead of silently building a UI
 # that cannot decode video, and keep the cache value truthful.
-if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/mpv/include/mpv/client.h")
+set(ZURA_MPV_LOCAL_INCLUDE "${CMAKE_SOURCE_DIR}/third_party/mpv/include")
+if(EXISTS "${ZURA_MPV_LOCAL_INCLUDE}/mpv/client.h")
     set(ZURA_WITH_MPV ON CACHE BOOL "Build with the libmpv backend (requires third_party/mpv)" FORCE)
 elseif(WIN32)
+    set(ZURA_WITH_MPV OFF CACHE BOOL "Build with the libmpv backend (requires third_party/mpv)" FORCE)
     message(FATAL_ERROR
         "未找到 third_party/mpv/include/mpv/client.h。请先运行 "
         "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-mpv.ps1 "
         "下载 libmpv 头文件和运行时，再重新配置。")
+else()
+    # Unix: use the system libmpv discovered through pkg-config.
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(MPV QUIET IMPORTED_TARGET mpv)
+    endif()
+    if(TARGET PkgConfig::MPV)
+        set(ZURA_WITH_MPV ON CACHE BOOL "Build with the libmpv backend (requires third_party/mpv)" FORCE)
+    else()
+        set(ZURA_WITH_MPV OFF CACHE BOOL "Build with the libmpv backend (requires third_party/mpv)" FORCE)
+        message(FATAL_ERROR
+            "未找到 libmpv（pkg-config mpv 失败）。Ubuntu/Debian 请安装 libmpv-dev，"
+            "Fedora 请安装 mpv-libs-devel，再重新配置。")
+    endif()
 endif()
 
 # ---------------------------------------------------------------------------
@@ -120,8 +136,8 @@ elseif(APPLE)
         "macOS 后端尚未实现。已完成：PAL 抽象层 + core 层去 Windows 化。"
         "剩余工作见 docs/跨平台移植方案.md（M3 Painter / M4 视频输出）。")
 else()
-    # Linux: PAL + SDL window backend + Skia painter/RendererSkia are in place;
-    # the shell still needs the portable entry point and the DragSource split.
+    # Linux: PAL + SDL3 window backend + Skia painter + RendererSkia (mpv OpenGL
+    # video layer composited with a Skia-raster UI layer) + portable main().
     find_package(unofficial-skia CONFIG REQUIRED)
     list(APPEND ZURA_PLATFORM_SOURCES
         src/platform/PalLinux.cpp
@@ -141,11 +157,6 @@ else()
         src/gfx/Painter.h
         src/ui/Ui.cpp
     )
-    message(FATAL_ERROR
-        "Linux 外壳还差入口点与拖出（第 4 步）：当前 main.cpp 仍是 Win32 入口，"
-        "App.cpp 仍直接包含 core/DragSource.h。"
-        "已完成：PAL、IWindow + SDL3、Painter + Skia、RendererSkia、mpv OpenGL 输出。"
-        "详见 docs/跨平台移植方案.md。")
 endif()
 
 if(WIN32)
@@ -219,7 +230,9 @@ else()
 endif()
 
 if(ZURA_WITH_MPV)
-    target_include_directories(ZuraPlayer PRIVATE "${CMAKE_SOURCE_DIR}/third_party/mpv/include")
+    if(EXISTS "${ZURA_MPV_LOCAL_INCLUDE}/mpv/client.h")
+        target_include_directories(ZuraPlayer PRIVATE "${ZURA_MPV_LOCAL_INCLUDE}")
+    endif()
 
     if(WIN32)
         # libmpv is loaded at runtime with LoadLibrary, so no import library is
@@ -246,12 +259,12 @@ if(ZURA_WITH_MPV)
             )
         endif()
     else()
-        # Unix resolves libmpv at link time through pkg-config (M4).
-        find_package(PkgConfig REQUIRED)
-        pkg_check_modules(MPV IMPORTED_TARGET mpv)
-        if(MPV_FOUND)
-            target_link_libraries(ZuraPlayer PRIVATE PkgConfig::MPV)
+        # Unix resolves libmpv at link time through pkg-config.
+        if(NOT TARGET PkgConfig::MPV)
+            find_package(PkgConfig REQUIRED)
+            pkg_check_modules(MPV REQUIRED IMPORTED_TARGET mpv)
         endif()
+        target_link_libraries(ZuraPlayer PRIVATE PkgConfig::MPV)
     endif()
 endif()
 

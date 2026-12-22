@@ -12,7 +12,6 @@
 
 #include "core/FileAssoc.h"
 #include "core/Strings.h"
-#include "core/DragSource.h"
 #include "core/Series.h"
 #include "platform/Pal.h"
 #include "ui/Theme.h"
@@ -634,7 +633,7 @@ void App::onMouseMove(int x, int y) {
             m_dragMoved = true;
             m_drag = Drag::None;
             m_window->setCapture(false);
-            startFileDrag(m_window->nativeHandle(), {path});
+            m_window->beginDrag({path});
         }
         return;
     }

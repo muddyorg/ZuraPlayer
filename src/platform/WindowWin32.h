@@ -22,6 +22,7 @@ public:
     void requestQuit() override;
     void waitForVBlank() override;
     void* nativeHandle() const override;
+    bool beginDrag(const std::vector<std::wstring>& paths) override;
 
     void clientSize(int& width, int& height) const override;
     RectI windowRect() const override;

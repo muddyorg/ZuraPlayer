@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdlib>
 
+#include "core/DragSource.h"
 #include "platform/Pal.h"
 
 namespace platform {
@@ -212,6 +213,10 @@ void WindowWin32::waitForVBlank() {
 }
 
 void* WindowWin32::nativeHandle() const { return m_hwnd; }
+
+bool WindowWin32::beginDrag(const std::vector<std::wstring>& paths) {
+    return startFileDrag(m_hwnd, paths);
+}
 
 void WindowWin32::clientSize(int& width, int& height) const {
     RECT client{};

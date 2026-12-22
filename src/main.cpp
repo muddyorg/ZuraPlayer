@@ -1,5 +1,7 @@
+#ifdef _WIN32
 #include <windows.h>
 #include <shellapi.h>
+#endif
 
 #include <string>
 #include <vector>
@@ -8,29 +10,18 @@
 #include "core/FileAssoc.h"
 #include "platform/Pal.h"
 
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    std::vector<std::wstring> arguments;
-    std::vector<std::wstring> initialFiles;
+namespace {
 
-    int argc = 0;
-    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
-        for (int i = 1; i < argc; ++i) {
-            if (argv[i] && argv[i][0]) {
-                arguments.emplace_back(argv[i]);
-            }
-        }
-        LocalFree(argv);
-    }
-
+int runApplication(const std::vector<std::wstring>& arguments) {
     // Headless maintenance switches (used by the installer and scripts).
     if (!arguments.empty() && (arguments[0] == L"--register" || arguments[0] == L"--unregister")) {
-        wchar_t path[MAX_PATH]{};
-        GetModuleFileNameW(nullptr, path, MAX_PATH);
-        const bool ok = arguments[0] == L"--register" ? registerFileAssociations(path)
+        const std::wstring exePath = pal::executablePath();
+        const bool ok = arguments[0] == L"--register" ? registerFileAssociations(exePath)
                                                       : unregisterFileAssociations();
         return ok ? 0 : 1;
     }
 
+    std::vector<std::wstring> initialFiles;
     for (const auto& argument : arguments) {
         if (argument.rfind(L"--", 0) != 0) {
             initialFiles.push_back(argument);
@@ -48,3 +39,32 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     app.shutdown();
     return code;
 }
+
+}  // namespace
+
+#ifdef _WIN32
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    std::vector<std::wstring> arguments;
+
+    int argc = 0;
+    if (LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc)) {
+        for (int i = 1; i < argc; ++i) {
+            if (argv[i] && argv[i][0]) {
+                arguments.emplace_back(argv[i]);
+            }
+        }
+        LocalFree(argv);
+    }
+    return runApplication(arguments);
+}
+#else
+int main(int argc, char** argv) {
+    std::vector<std::wstring> arguments;
+    for (int i = 1; i < argc; ++i) {
+        if (argv[i] && argv[i][0]) {
+            arguments.push_back(pal::fromUtf8(argv[i]));
+        }
+    }
+    return runApplication(arguments);
+}
+#endif

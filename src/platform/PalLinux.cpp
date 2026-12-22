@@ -386,6 +386,17 @@ double monotonicSeconds() {
 void fatalError(const std::wstring& message) {
     const std::string text = encodeUtf8(message);
     std::fprintf(stderr, "ZuraPlayer: %s\n", text.c_str());
+
+    // A desktop-launched app has no terminal, so show the error in a native
+    // dialog when one of the helpers is available.
+    std::string ignored;
+    if (commandExists("zenity")) {
+        runCapture({"zenity", "--error", "--no-wrap", "--title=ZuraPlayer",
+                    "--text=" + text},
+                   ignored);
+    } else if (commandExists("kdialog")) {
+        runCapture({"kdialog", "--title", "ZuraPlayer", "--error", text}, ignored);
+    }
 }
 
 bool revealInFileManager(const std::wstring& path) {

@@ -223,9 +223,9 @@ private:
 
 }  // namespace
 
-DWORD startFileDrag(void* owner, const std::vector<std::wstring>& paths) {
+bool startFileDrag(void* owner, const std::vector<std::wstring>& paths) {
     (void)owner;
-    if (paths.empty()) return DROPEFFECT_NONE;
+    if (paths.empty()) return false;
 
     IDataObject* data = new FileDataObject(paths);
     IDropSource* source = new FileDropSource();
@@ -235,5 +235,5 @@ DWORD startFileDrag(void* owner, const std::vector<std::wstring>& paths) {
 
     data->Release();
     source->Release();
-    return effect;
+    return effect != DROPEFFECT_NONE;
 }
