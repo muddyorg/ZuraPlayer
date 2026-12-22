@@ -2,7 +2,6 @@
 
 #include "IPlayer.h"
 #include "core/Strings.h"
-#include <windows.h>
 
 // A dependency-free backend used when libmpv is unavailable. It simulates a
 // 3:45 timeline so the whole UI / composition pipeline can be exercised
@@ -30,6 +29,7 @@ public:
 private:
     PlayerSnapshot m_snap;
     double m_speed = 1.0;
-    LARGE_INTEGER m_qpf{};
-    LARGE_INTEGER m_last{};
+    // Seconds from the monotonic clock (pal::monotonicSeconds), so this backend
+    // stays free of platform headers.
+    double m_last = 0.0;
 };

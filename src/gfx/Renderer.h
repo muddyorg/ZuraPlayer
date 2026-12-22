@@ -24,7 +24,9 @@ using Microsoft::WRL::ComPtr;
 // own cadence without ever waiting on the video layer.
 class Renderer {
 public:
-    bool init(HWND hwnd, UINT width, UINT height, float dpi);
+    	// nativeWindow is the platform window handle (HWND on Windows). It is
+    // void* so this shell stays behind the platform boundary.
+    bool init(void* nativeWindow, UINT width, UINT height, float dpi);
     void resize(UINT width, UINT height);
     void render(const UiState& state, const VideoFrame& video, float dpi, Ui& ui);
     void shutdown();

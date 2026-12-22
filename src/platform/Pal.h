@@ -32,6 +32,12 @@ std::wstring fileName(const std::wstring& path);
 // Lower-case extension including the dot, or empty.
 std::wstring extension(const std::wstring& path);
 std::wstring parentPath(const std::wstring& path);
+// Case-insensitive comparison, matching how the OS treats file names.
+bool equalsIgnoreCase(const std::wstring& left, const std::wstring& right);
+// Explorer-style ordering ("ep 2" before "ep 10").
+int naturalCompare(const std::wstring& left, const std::wstring& right);
+// Local time as "YYYYMMDD_HHMMSS", for generated file names.
+std::wstring localTimeStamp();
 
 // ------------------------------------------------------------- process ----
 std::wstring executablePath();
@@ -45,6 +51,25 @@ void fatalError(const std::wstring& message);
 bool revealInFileManager(const std::wstring& path);
 // Opens any path or URL with the user's default handler.
 bool openExternally(const std::wstring& path);
+// Per-user pictures folder, used for screenshots. Never empty.
+std::wstring picturesDirectory();
+
+// -------------------------------------------------------------- runtime ----
+// One-time process setup that must happen before any window exists: COM/OLE
+// apartment and per-monitor DPI awareness. Safe to call more than once.
+void initRuntime();
+
+// -------------------------------------------------------------- dialogs ----
+struct FileFilter {
+    std::wstring label;    // shown in the dialog, already translated
+    std::wstring pattern;  // e.g. "*.mp4;*.mkv"
+};
+
+// Native multi-select open dialog. Empty result means "cancelled".
+std::vector<std::wstring> openFilesDialog(void* owner, const std::wstring& title,
+                                          const std::vector<FileFilter>& filters);
+// Native folder picker. Empty result means "cancelled".
+std::wstring pickFolderDialog(void* owner, const std::wstring& title);
 
 // --------------------------------------------------------------- media ----
 // Container duration in seconds, 0 when unknown. Best-effort fallback used by

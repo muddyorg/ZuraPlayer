@@ -62,6 +62,9 @@ if(WIN32)
     )
     list(APPEND ZURA_PLATFORM_SOURCES
         src/platform/PalWin32.cpp
+        src/platform/WindowWin32.cpp
+        src/platform/WindowWin32.h
+        src/platform/Window.h
         src/platform/Pal.h
         src/core/FileAssoc.cpp
     )
@@ -73,7 +76,10 @@ else()
     # Linux: the PAL implementation and the pure C++ core are already portable,
     # but the shell (Win32 window proc, D3D11/D2D renderer, Segoe icon font) is
     # not ported yet. Doing so is M2..M4 in docs/跨平台移植方案.md.
-    list(APPEND ZURA_PLATFORM_SOURCES src/platform/PalLinux.cpp)
+    list(APPEND ZURA_PLATFORM_SOURCES
+        src/platform/PalLinux.cpp
+        src/platform/Window.h
+    )
     message(FATAL_ERROR
         "Linux 后端尚未实现（当前仅 Windows 可完整构建）。"
         "已完成：PAL 抽象层 + core 层去 Windows 化；剩余 M2 窗口层 / M3 Painter(Skia) / "

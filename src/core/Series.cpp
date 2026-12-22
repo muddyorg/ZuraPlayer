@@ -1,14 +1,13 @@
 #include "Series.h"
 
-#include <windows.h>
-#include <shlwapi.h>
-
 #include <algorithm>
 #include <cwctype>
 #include <filesystem>
 #include <regex>
 #include <string>
 #include <vector>
+
+#include "platform/Pal.h"
 
 namespace {
 
@@ -104,7 +103,7 @@ std::vector<std::wstring> findSeriesFiles(const std::wstring& path) {
 
     std::sort(result.begin(), result.end(),
               [](const std::wstring& a, const std::wstring& b) {
-                  return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
+                  return pal::naturalCompare(a, b) < 0;
               });
 
     if (result.empty()) {

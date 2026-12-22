@@ -1,8 +1,5 @@
 #pragma once
 
-#include <windows.h>
-#include <shellapi.h>
-
 #include <memory>
 #include <string>
 #include <utility>
@@ -12,27 +9,32 @@
 #include "core/MediaProbe.h"
 
 #include "gfx/Renderer.h"
+#include "platform/Window.h"
 #include "player/IPlayer.h"
 #include "ui/Ui.h"
 
-class App {
+class App : public platform::WindowEvents {
 public:
-    bool init(HINSTANCE instance, int showCommand,
-              const std::vector<std::wstring>& initialFiles = {});
+    bool init(const std::vector<std::wstring>& initialFiles = {});
     int run();
     void shutdown();
 
 private:
-    static LRESULT CALLBACK WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
-    LRESULT handle(UINT message, WPARAM wParam, LPARAM lParam);
-
-    void onResize(UINT width, UINT height);
-    void onMouseMove(int x, int y);
-    void onLeftDown(int x, int y);
-    void onLeftUp(int x, int y);
-    void onWheel(int delta);
-    void onKeyDown(WPARAM key);
-    void onDrop(HDROP drop);
+    // platform::WindowEvents
+    void onResize(int width, int height) override;
+    void onPaint() override;
+    void onMouseMove(int x, int y) override;
+    void onLeftDown(int x, int y) override;
+    void onLeftUp(int x, int y) override;
+    void onRightDown(int x, int y) override;
+    void onDoubleClick(int x, int y) override;
+    void onWheel(int delta) override;
+    void onKeyDown(platform::Key key) override;
+    void onDropFiles(const std::vector<std::wstring>& files, int x, int y) override;
+    void onDpiChanged(float dpi) override;
+    void onClose() override;
+    platform::Region regionAt(int x, int y) override;
+    platform::Cursor cursorAt(int x, int y) override;
 
     void updateFrame(float dt);
     void renderFrame();
@@ -157,8 +159,7 @@ private:
 
     gfx::Point toDip(int x, int y) const;
 
-    HINSTANCE m_instance{};
-    HWND m_hwnd{};
+    std::unique_ptr<platform::IWindow> m_window;
     Renderer m_renderer;
     Ui m_ui;
     std::unique_ptr<IPlayer> m_player;
@@ -171,8 +172,6 @@ private:
 
     bool m_running = true;
     bool m_fullscreen = false;
-    RECT m_savedRect{};
-    LONG_PTR m_savedStyle = 0;
 
     enum class Drag { None, Timeline, Volume, Playlist, External, Dock, Window };
     Drag m_drag = Drag::None;
@@ -196,8 +195,8 @@ private:
     float m_dockTarget = 320.0f;
     float m_dockDragStartX = 0.0f;
     float m_dockDragStartWidth = 320.0f;
-    POINT m_windowDragStart{};
-    RECT m_windowDragRect{};
+    platform::PointI m_windowDragStart{};
+    platform::RectI m_windowDragRect{};
     bool m_playlistOpen = false;
     bool m_endedHandled = false;
     bool m_settingsOpen = false;
@@ -274,6 +273,6 @@ private:
     float m_toastTimer = 0.0f;
     float m_toastAlpha = 0.0f;
 
-    LARGE_INTEGER m_qpf{};
-    LARGE_INTEGER m_last{};
+    // Seconds from a monotonic clock, for the frame delta.
+    double m_lastTick = 0.0;
 };

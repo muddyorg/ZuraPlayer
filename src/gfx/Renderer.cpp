@@ -8,9 +8,9 @@
 
 #include <algorithm>
 
-bool Renderer::init(HWND hwnd, UINT width, UINT height, float dpi) {
+bool Renderer::init(void* nativeWindow, UINT width, UINT height, float dpi) {
     (void)dpi;
-    m_hwnd = hwnd;
+    m_hwnd = static_cast<HWND>(nativeWindow);
     m_width = width ? width : 1;
     m_height = height ? height : 1;
 

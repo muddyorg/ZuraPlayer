@@ -823,17 +823,20 @@ std::wstring MpvPlayer::backendName() const {
     return tr(Str::Backend_MpvD3D11);
 }
 
-void MpvPlayer::setOutputFormat(int dxgiFormat) {    const DXGI_FORMAT format = DXGI_FORMAT(dxgiFormat);
-    if (format == m_textureFormat) return;
+void MpvPlayer::setOutputFormat(PixelFormat format) {
+    const DXGI_FORMAT target = format == PixelFormat::Rgb10A2
+                                   ? DXGI_FORMAT_R10G10B10A2_UNORM
+                                   : DXGI_FORMAT_B8G8R8A8_UNORM;
+    if (target == m_textureFormat) return;
 
-    m_textureFormat = format;
+    m_textureFormat = target;
     m_texture.Reset();
     m_textureWidth = 0;
     m_textureHeight = 0;
 
     if (m_mpv) {
         m_api->set_property_string(m_mpv, "target-colorspace-hint",
-                                   format == DXGI_FORMAT_R10G10B10A2_UNORM ? "yes" : "no");
+                                   target == DXGI_FORMAT_R10G10B10A2_UNORM ? "yes" : "no");
     }
 }
 

@@ -5,6 +5,7 @@
 #include <windows.h>
 #include <shellapi.h>
 #include <shlobj.h>
+#include <shlwapi.h>
 #include <shobjidl.h>
 
 #include <algorithm>
@@ -139,6 +140,23 @@ std::wstring executablePath() {
     }
 }
 
+bool equalsIgnoreCase(const std::wstring& left, const std::wstring& right) {
+    return lstrcmpiW(left.c_str(), right.c_str()) == 0;
+}
+
+int naturalCompare(const std::wstring& left, const std::wstring& right) {
+    return StrCmpLogicalW(left.c_str(), right.c_str());
+}
+
+std::wstring localTimeStamp() {
+    SYSTEMTIME time{};
+    GetLocalTime(&time);
+    wchar_t buffer[32]{};
+    swprintf_s(buffer, 32, L"%04d%02d%02d_%02d%02d%02d", time.wYear, time.wMonth,
+               time.wDay, time.wHour, time.wMinute, time.wSecond);
+    return buffer;
+}
+
 double monotonicSeconds() {
     static const double period = [] {
         LARGE_INTEGER frequency{};
@@ -207,5 +225,100 @@ bool registerFileAssociations(const std::wstring& executablePath) {
 bool unregisterFileAssociations() { return ::unregisterFileAssociations(); }
 
 bool areFileAssociationsRegistered() { return ::areFileAssociationsRegistered(); }
+
+std::wstring picturesDirectory() {
+    PWSTR path = nullptr;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &path)) && path) {
+        std::wstring out(path);
+        CoTaskMemFree(path);
+        return out;
+    }
+    return configDirectory();
+}
+
+void initRuntime() {
+    apartment();
+    OleInitialize(nullptr);
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+}
+
+std::vector<std::wstring> openFilesDialog(void* owner, const std::wstring& title,
+                                          const std::vector<FileFilter>& filters) {
+    std::vector<std::wstring> out;
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog)))) {
+        return out;
+    }
+
+    std::vector<COMDLG_FILTERSPEC> specs;
+    specs.reserve(filters.size());
+    for (const auto& filter : filters) {
+        specs.push_back(COMDLG_FILTERSPEC{filter.label.c_str(), filter.pattern.c_str()});
+    }
+    if (!specs.empty()) dialog->SetFileTypes(UINT(specs.size()), specs.data());
+    if (!title.empty()) dialog->SetTitle(title.c_str());
+
+    DWORD options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
+                           FOS_ALLOWMULTISELECT);
+    }
+
+    if (SUCCEEDED(dialog->Show(static_cast<HWND>(owner)))) {
+        IShellItemArray* results = nullptr;
+        if (SUCCEEDED(dialog->GetResults(&results))) {
+            DWORD count = 0;
+            if (SUCCEEDED(results->GetCount(&count))) {
+                out.reserve(count);
+                for (DWORD i = 0; i < count; ++i) {
+                    IShellItem* item = nullptr;
+                    if (FAILED(results->GetItemAt(i, &item))) continue;
+                    PWSTR path = nullptr;
+                    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                        out.emplace_back(path);
+                        CoTaskMemFree(path);
+                    }
+                    item->Release();
+                }
+            }
+            results->Release();
+        }
+    }
+
+    dialog->Release();
+    return out;
+}
+
+std::wstring pickFolderDialog(void* owner, const std::wstring& title) {
+    IFileOpenDialog* dialog = nullptr;
+    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                IID_PPV_ARGS(&dialog)))) {
+        return {};
+    }
+
+    DWORD options = 0;
+    if (SUCCEEDED(dialog->GetOptions(&options))) {
+        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
+                           FOS_PATHMUSTEXIST);
+    }
+    if (!title.empty()) dialog->SetTitle(title.c_str());
+
+    std::wstring out;
+    if (SUCCEEDED(dialog->Show(static_cast<HWND>(owner)))) {
+        IShellItem* item = nullptr;
+        if (SUCCEEDED(dialog->GetResult(&item))) {
+            PWSTR path = nullptr;
+            if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
+                out = path;
+                CoTaskMemFree(path);
+            }
+            item->Release();
+        }
+    }
+
+    dialog->Release();
+    return out;
+}
 
 }  // namespace pal

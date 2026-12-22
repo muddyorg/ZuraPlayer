@@ -1,20 +1,10 @@
 #include "App.h"
 
-#include <d2d1helper.h>
-#include <dxgi.h>
-#include <dwmapi.h>
-#include <ole2.h>
-#include <shellapi.h>
-#include <shlobj.h>
-#include <shlwapi.h>
-#include <shobjidl.h>
-#include <windowsx.h>
-#include <wrl/client.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cwchar>
 #include <cwctype>
 #include <filesystem>
 
@@ -24,11 +14,10 @@
 #include "core/Strings.h"
 #include "core/DragSource.h"
 #include "core/Series.h"
+#include "platform/Pal.h"
 #include "ui/Theme.h"
 
 namespace {
-
-constexpr wchar_t kClassName[] = L"ZuraPlayerWindow";
 
 using theme::kAccents;
 using theme::kAccentCount;
@@ -54,11 +43,11 @@ std::wstring formatSize(long long bytes) {
     if (bytes <= 0) return L"—";
     wchar_t buffer[64]{};
     if (bytes >= 1024LL * 1024 * 1024) {
-        swprintf_s(buffer, 64, L"%.2f GB", double(bytes) / (1024.0 * 1024.0 * 1024.0));
+        swprintf(buffer, 64, L"%.2f GB", double(bytes) / (1024.0 * 1024.0 * 1024.0));
     } else if (bytes >= 1024LL * 1024) {
-        swprintf_s(buffer, 64, L"%.1f MB", double(bytes) / (1024.0 * 1024.0));
+        swprintf(buffer, 64, L"%.1f MB", double(bytes) / (1024.0 * 1024.0));
     } else {
-        swprintf_s(buffer, 64, L"%.1f KB", double(bytes) / 1024.0);
+        swprintf(buffer, 64, L"%.1f KB", double(bytes) / 1024.0);
     }
     return buffer;
 }
@@ -67,116 +56,40 @@ std::wstring formatDuration(double seconds) {
     if (!(seconds > 0.0)) return L"—";
     const int total = int(seconds + 0.5);
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"%02d:%02d:%02d", total / 3600, (total % 3600) / 60,
+    swprintf(buffer, 64, L"%02d:%02d:%02d", total / 3600, (total % 3600) / 60,
                total % 60);
     return buffer;
 }
 
-// One entry per display. The system number is parsed from the device name
-// (\\.\DISPLAYn) so menu labels match the numbering shown in Windows Settings,
-// rather than the arbitrary EnumDisplayMonitors callback order.
-struct MonitorEntry {
-    HMONITOR handle = nullptr;
-    int systemNo = 0;
-    RECT rect{};
-    RECT work{};
-};
-
-BOOL CALLBACK collectMonitorProc(HMONITOR h, HDC, LPRECT, LPARAM data) {
-    auto* vec = reinterpret_cast<std::vector<MonitorEntry>*>(data);
-    MONITORINFOEXW info{};
-    info.cbSize = sizeof(info);
-    if (GetMonitorInfoW(h, &info)) {
-        MonitorEntry e;
-        e.handle = h;
-        e.rect = info.rcMonitor;
-        e.work = info.rcWork;
-        const wchar_t* dev = info.szDevice;
-        int digitStart = -1;
-        for (int k = 0; dev[k] != L'\0'; ++k) {
-            if (iswdigit(dev[k])) digitStart = k;
-        }
-        if (digitStart >= 0) e.systemNo = _wtoi(dev + digitStart);
-        vec->push_back(e);
-    }
-    return TRUE;
-}
-
-inline std::vector<MonitorEntry> enumerateMonitors() {
-    std::vector<MonitorEntry> out;
-    EnumDisplayMonitors(nullptr, nullptr, collectMonitorProc,
-                        reinterpret_cast<LPARAM>(&out));
-    return out;
-}
+// One entry per display used to live here; monitor enumeration now belongs to
+// platform::IWindow::monitors().
 
 }  // namespace
 
-bool App::init(HINSTANCE instance, int showCommand,
-               const std::vector<std::wstring>& initialFiles) {
-    m_instance = instance;
+bool App::init(const std::vector<std::wstring>& initialFiles) {
+    pal::initRuntime();
 
-    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-    OleInitialize(nullptr);
-    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    platform::WindowDesc desc;
+    desc.title = L"ZuraPlayer";
+    desc.width = 1280;
+    desc.height = 720;
+    // Minimum size is expressed in DIPs so the chrome stays usable at
+    // 125%/150% display scaling.
+    desc.minWidth = 760;
+    desc.minHeight = 560;
+    desc.acceptFileDrop = true;
+    desc.darkTitleBar = true;
 
-    WNDCLASSEXW wc{};
-    wc.cbSize = sizeof(wc);
-    // CS_DBLCLKS is required for WM_LBUTTONDBLCLK: title-bar maximize/restore
-    // and playlist "double-click to play" both depend on it.
-    wc.style = CS_HREDRAW | CS_VREDRAW | CS_DBLCLKS;
-    wc.lpfnWndProc = &App::WndProc;
-    wc.hInstance = instance;
-    wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-    // 101 comes from assets/zuraplayer.rc.
-    wc.hIcon = static_cast<HICON>(LoadImageW(
-        instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXICON),
-        GetSystemMetrics(SM_CYICON), LR_SHARED));
-    wc.hIconSm = static_cast<HICON>(LoadImageW(
-        instance, MAKEINTRESOURCEW(101), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON),
-        GetSystemMetrics(SM_CYSMICON), LR_SHARED));
-    wc.hbrBackground = nullptr;
-    wc.lpszClassName = kClassName;
-    RegisterClassExW(&wc);
+    m_window = platform::createWindow();
+    if (!m_window->create(desc, *this)) return false;
 
-    RECT rect{0, 0, 1280, 720};
-    const DWORD style = WS_POPUP | WS_THICKFRAME | WS_MINIMIZEBOX | WS_MAXIMIZEBOX | WS_SYSMENU;
-    AdjustWindowRectExForDpi(&rect, style, FALSE, WS_EX_APPWINDOW, 96);
+    m_dpi = m_window->dpi();
 
-    m_hwnd = CreateWindowExW(WS_EX_APPWINDOW, kClassName, L"ZuraPlayer", style,
-                             CW_USEDEFAULT, CW_USEDEFAULT, rect.right - rect.left,
-                             rect.bottom - rect.top, nullptr, nullptr, instance, this);
-    if (!m_hwnd) return false;
-
-    // Keep the taskbar / Alt+Tab icon in sync with the embedded resource.
-    if (wc.hIcon) {
-        SendMessageW(m_hwnd, WM_SETICON, ICON_BIG, reinterpret_cast<LPARAM>(wc.hIcon));
-    }
-    if (wc.hIconSm) {
-        SendMessageW(m_hwnd, WM_SETICON, ICON_SMALL, reinterpret_cast<LPARAM>(wc.hIconSm));
-    }
-
-    {
-        RECT windowRect{};
-        GetWindowRect(m_hwnd, &windowRect);
-        MONITORINFO monitor{};
-        monitor.cbSize = sizeof(monitor);
-        GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
-
-        const int width = windowRect.right - windowRect.left;
-        const int height = windowRect.bottom - windowRect.top;
-        const int x = monitor.rcWork.left +
-                      (monitor.rcWork.right - monitor.rcWork.left - width) / 2;
-        const int y = monitor.rcWork.top +
-                      (monitor.rcWork.bottom - monitor.rcWork.top - height) / 2;
-        SetWindowPos(m_hwnd, nullptr, x, y, 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-    }
-
-    m_dpi = float(GetDpiForWindow(m_hwnd));
-
-    RECT client{};
-    GetClientRect(m_hwnd, &client);
-    if (!m_renderer.init(m_hwnd, UINT(client.right), UINT(client.bottom), m_dpi)) {
+    int clientWidth = 0;
+    int clientHeight = 0;
+    m_window->clientSize(clientWidth, clientHeight);
+    if (!m_renderer.init(m_window->nativeHandle(), UINT(clientWidth), UINT(clientHeight),
+                         m_dpi)) {
         return false;
     }
 
@@ -213,14 +126,9 @@ bool App::init(HINSTANCE instance, int showCommand,
 
     if (m_config.hdrEnabled && m_renderer.hdrAvailable()) {
         if (m_renderer.setHdrEnabled(true)) {
-            m_player->setOutputFormat(DXGI_FORMAT_R10G10B10A2_UNORM);
+            m_player->setOutputFormat(PixelFormat::Rgb10A2);
         }
     }
-
-    BOOL dark = TRUE;
-    DwmSetWindowAttribute(m_hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark, sizeof(dark));
-
-    DragAcceptFiles(m_hwnd, TRUE);
 
     if (!initialFiles.empty()) {
         std::wstring folder;
@@ -243,45 +151,33 @@ bool App::init(HINSTANCE instance, int showCommand,
         }
     }
 
-    QueryPerformanceFrequency(&m_qpf);
-    QueryPerformanceCounter(&m_last);
-    srand(static_cast<unsigned>(GetTickCount()));
+    m_lastTick = pal::monotonicSeconds();
+    srand(static_cast<unsigned>(m_lastTick));
 
-    ShowWindow(m_hwnd, showCommand);
-    UpdateWindow(m_hwnd);
+    m_window->show();
     return true;
 }
 
 int App::run() {
-    MSG message{};
     while (m_running) {
-        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) {
-            if (message.message == WM_QUIT) {
-                m_running = false;
-                break;
-            }
-            TranslateMessage(&message);
-            DispatchMessageW(&message);
+        if (!m_window->pumpEvents()) {
+            m_running = false;
+            break;
         }
-        if (!m_running) break;
 
-        LARGE_INTEGER now;
-        QueryPerformanceCounter(&now);
-        float dt = float(double(now.QuadPart - m_last.QuadPart) / double(m_qpf.QuadPart));
-        m_last = now;
+        const double now = pal::monotonicSeconds();
+        float dt = float(now - m_lastTick);
+        m_lastTick = now;
         dt = std::clamp(dt, 0.0f, 0.1f);
 
         if (m_player) m_player->tick();
         updateFrame(dt);
 
-        if (!IsIconic(m_hwnd)) {
+        if (!m_window->isMinimized()) {
             renderFrame();
         }
 
-        // Pace the loop to the compositor's vertical blank. This keeps the UI
-        // smooth without a busy-wait and without blocking for longer than a
-        // single frame.
-        DwmFlush();
+        m_window->waitForVBlank();
     }
     return 0;
 }
@@ -293,7 +189,7 @@ void App::shutdown() {
     savePlaylist();
     m_player.reset();
     m_renderer.shutdown();
-    OleUninitialize();
+    if (m_window) m_window->destroy();
 }
 
 void App::savePlaylist() {
@@ -380,7 +276,7 @@ void App::updateFrame(float dt) {
 
     m_state.showPlaylist = m_playlistOpen;
     m_state.fullscreen = m_fullscreen;
-    m_state.maximized = IsZoomed(m_hwnd) != 0;
+    m_state.maximized = m_window->isMaximized();
 
     m_settingsAlpha += ((m_settingsOpen ? 1.0f : 0.0f) - m_settingsAlpha) *
                        (1.0f - std::exp(-16.0f * dt));
@@ -649,9 +545,9 @@ void App::renderFrame() {
     m_renderer.render(m_state, frame, m_dpi, m_ui);
 }
 
-void App::onResize(UINT width, UINT height) {
+void App::onResize(int width, int height) {
     if (m_renderer.ok()) {
-        m_renderer.resize(width, height);
+        m_renderer.resize(UINT(width), UINT(height));
     }
 }
 
@@ -671,48 +567,41 @@ void App::onMouseMove(int x, int y) {
     m_mouseDip = toDip(x, y);
 
     if (m_drag == Drag::Window) {
-        POINT cursor{};
-        GetCursorPos(&cursor);
+        int cursorX = 0;
+        int cursorY = 0;
+        m_window->cursorScreenPos(cursorX, cursorY);
 
         // A click on the title bar of a maximized window must not restore it.
         // Wait for the system drag threshold, then un-maximize with the grab
         // point kept under the cursor and continue as a normal drag.
         if (m_restoreOnDrag) {
-            const int thresholdX = std::max(4, GetSystemMetrics(SM_CXDRAG));
-            const int thresholdY = std::max(4, GetSystemMetrics(SM_CYDRAG));
-            if (std::abs(cursor.x - m_windowDragStart.x) < thresholdX &&
-                std::abs(cursor.y - m_windowDragStart.y) < thresholdY) {
+            const int threshold = m_window->dragThreshold();
+            if (std::abs(cursorX - m_windowDragStart.x) < threshold &&
+                std::abs(cursorY - m_windowDragStart.y) < threshold) {
                 return;
             }
 
             // Restore under the cursor so the title bar stays grabbed.
-            const int maximizedWidth =
-                std::max<LONG>(1, m_windowDragRect.right - m_windowDragRect.left);
+            const int maximizedWidth = std::max(1, m_windowDragRect.width);
             const double ratio =
-                double(cursor.x - m_windowDragRect.left) / double(maximizedWidth);
+                double(cursorX - m_windowDragRect.x) / double(maximizedWidth);
 
-            ShowWindow(m_hwnd, SW_RESTORE);
+            m_window->restore();
 
-            RECT restored{};
-            GetWindowRect(m_hwnd, &restored);
-            const int width = restored.right - restored.left;
-            const int height = restored.bottom - restored.top;
-            const int left = cursor.x - int(width * ratio);
-            const int top = cursor.y - 16;
+            const platform::RectI restored = m_window->windowRect();
+            const int left = cursorX - int(restored.width * ratio);
+            const int top = cursorY - 16;
 
-            SetWindowPos(m_hwnd, nullptr, left, top, 0, 0,
-                         SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+            m_window->moveTo(left, top);
 
-            m_windowDragRect = RECT{left, top, left + width, top + height};
-            m_windowDragStart = cursor;
+            m_windowDragRect = platform::RectI{left, top, restored.width, restored.height};
+            m_windowDragStart = platform::PointI{cursorX, cursorY};
             m_restoreOnDrag = false;
             return;
         }
 
-        SetWindowPos(m_hwnd, nullptr,
-                     m_windowDragRect.left + (cursor.x - m_windowDragStart.x),
-                     m_windowDragRect.top + (cursor.y - m_windowDragStart.y), 0, 0,
-                     SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+        m_window->moveTo(m_windowDragRect.x + (cursorX - m_windowDragStart.x),
+                         m_windowDragRect.y + (cursorY - m_windowDragStart.y));
         return;
     }
 
@@ -732,8 +621,8 @@ void App::onMouseMove(int x, int y) {
             m_externalIndex = -1;
             m_dragMoved = true;
             m_drag = Drag::None;
-            ReleaseCapture();
-            startFileDrag(m_hwnd, {path});
+            m_window->setCapture(false);
+            startFileDrag(m_window->nativeHandle(), {path});
         }
         return;
     }
@@ -830,13 +719,13 @@ void App::onLeftDown(int x, int y) {
     if (!m_fullscreen) {
         switch (m_ui.titleButtonAt(m_mouseDip.x, m_mouseDip.y)) {
             case TitleButton::Minimize:
-                ShowWindow(m_hwnd, SW_MINIMIZE);
+                m_window->minimize();
                 return;
             case TitleButton::Maximize:
                 toggleMaximize();
                 return;
             case TitleButton::Close:
-                PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+                m_window->requestQuit();
                 return;
             case TitleButton::None:
                 break;
@@ -847,9 +736,12 @@ void App::onLeftDown(int x, int y) {
         // A plain click on the title bar must do nothing on a maximized window;
         // only an actual drag restores it. Defer the restore until the cursor
         // leaves the drag threshold.
-        GetCursorPos(&m_windowDragStart);
-        GetWindowRect(m_hwnd, &m_windowDragRect);
-        m_restoreOnDrag = IsZoomed(m_hwnd) != 0;
+        int cursorX = 0;
+        int cursorY = 0;
+        m_window->cursorScreenPos(cursorX, cursorY);
+        m_windowDragStart = platform::PointI{cursorX, cursorY};
+        m_windowDragRect = m_window->windowRect();
+        m_restoreOnDrag = m_window->isMaximized();
         m_drag = Drag::Window;
         return;
     }
@@ -861,7 +753,7 @@ void App::onLeftDown(int x, int y) {
         return;
     }
 
-    if (GetKeyState(VK_CONTROL) & 0x8000) {
+    if (m_window->modifierDown(platform::Modifier::Ctrl)) {
         std::wstring path;
         int externalIndex = -1;
         if (m_playlistOpen) {
@@ -886,7 +778,7 @@ void App::onLeftDown(int x, int y) {
     if (m_playlistOpen) {
         const int row = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
         if (row >= 0 && row < int(m_playlist.size())) {
-            if (GetKeyState(VK_SHIFT) & 0x8000) {
+            if (m_window->modifierDown(platform::Modifier::Shift)) {
                 if (m_selectionAnchor < 0) m_selectionAnchor = row;
                 selectRange(m_selectionAnchor, row);
                 return;
@@ -1004,7 +896,7 @@ void App::onWheel(int delta) {
 
     if (m_playlistOpen && m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y) >= 0) {
         m_playlistScroll =
-            std::clamp(m_playlistScroll - float(delta) / float(WHEEL_DELTA) * 64.0f, 0.0f,
+            std::clamp(m_playlistScroll - float(delta) / float(platform::kWheelDelta) * 64.0f, 0.0f,
                        m_ui.playlistMaxScroll(int(m_playlist.size())));
         return;
     }
@@ -1083,7 +975,7 @@ void App::closeMedia() {
 
 std::wstring App::speedLabel() const {
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, L"%.2fx", m_state.speed);
+    swprintf(buffer, 32, L"%.2fx", m_state.speed);
     return buffer;
 }
 
@@ -1107,7 +999,7 @@ void App::cycleSpeed(int direction) {
     m_player->setSpeed(speeds[index]);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, tr(Str::Format_Speed), speeds[index]);
+    swprintf(buffer, 32, tr(Str::Format_Speed), speeds[index]);
     showToast(buffer);
 }
 
@@ -1117,32 +1009,9 @@ void App::showToast(const std::wstring& text) {
 }
 
 std::wstring App::screenshotPath() const {
-    PWSTR pictures = nullptr;
-    std::wstring folder;
-    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_Pictures, 0, nullptr, &pictures)) &&
-        pictures) {
-        folder = pictures;
-        CoTaskMemFree(pictures);
-    }
-
-    if (folder.empty()) {
-        wchar_t buffer[MAX_PATH]{};
-        if (GetEnvironmentVariableW(L"USERPROFILE", buffer, MAX_PATH) > 0) {
-            folder = std::wstring(buffer) + L"\\Pictures";
-        } else {
-            folder = L".";
-        }
-    }
-
-    folder += L"\\ZuraPlayer";
-    CreateDirectoryW(folder.c_str(), nullptr);
-
-    SYSTEMTIME time{};
-    GetLocalTime(&time);
-    wchar_t name[64]{};
-    swprintf_s(name, 64, L"ZuraPlayer_%04d%02d%02d_%02d%02d%02d.png", time.wYear,
-               time.wMonth, time.wDay, time.wHour, time.wMinute, time.wSecond);
-    return folder + L"\\" + name;
+    const std::wstring folder = pal::joinPath(pal::picturesDirectory(), L"ZuraPlayer");
+    pal::ensureDirectory(folder);
+    return pal::joinPath(folder, L"ZuraPlayer_" + pal::localTimeStamp() + L".png");
 }
 
 void App::takeScreenshot() {
@@ -1162,7 +1031,7 @@ void App::adjustSubtitleDelay(double delta) {
     m_player->setSubtitleDelay(m_subtitleDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_SubtitleDelay), m_subtitleDelay);
+    swprintf(buffer, 64, tr(Str::Format_SubtitleDelay), m_subtitleDelay);
     showToast(buffer);
 }
 
@@ -1173,7 +1042,7 @@ void App::adjustAudioDelay(double delta) {
     m_player->setAudioDelay(m_audioDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_AudioDelay), m_audioDelay);
+    swprintf(buffer, 64, tr(Str::Format_AudioDelay), m_audioDelay);
     showToast(buffer);
 }
 
@@ -1193,7 +1062,7 @@ void App::addFavorite(const std::wstring& path) {
     if (path.empty()) return;
 
     for (const auto& existing : m_config.favorites) {
-        if (lstrcmpiW(existing.c_str(), path.c_str()) == 0) {
+        if (pal::equalsIgnoreCase(existing, path)) {
             showToast(tr(Str::Toast_AlreadyFavorite));
             return;
         }
@@ -1211,7 +1080,7 @@ void App::pushRecent(const std::wstring& path) {
     auto& recent = m_config.recent;
     recent.erase(std::remove_if(recent.begin(), recent.end(),
                                 [&](const std::wstring& entry) {
-                                    return lstrcmpiW(entry.c_str(), path.c_str()) == 0;
+                                    return pal::equalsIgnoreCase(entry, path);
                                 }),
                  recent.end());
     recent.insert(recent.begin(), path);
@@ -1264,12 +1133,12 @@ void App::openMediaInfo() {
 
     if (info.width > 0 && info.height > 0) {
         wchar_t buffer[64]{};
-        swprintf_s(buffer, 64, L"%d × %d", info.width, info.height);
+        swprintf(buffer, 64, L"%d × %d", info.width, info.height);
         row(tr(Str::Field_Resolution), buffer);
     }
     if (info.fps > 0.0) {
         wchar_t buffer[64]{};
-        swprintf_s(buffer, 64, L"%.3f fps", info.fps);
+        swprintf(buffer, 64, L"%.3f fps", info.fps);
         row(tr(Str::Field_Fps), buffer);
     }
     const double duration = info.duration > 0.0 ? info.duration : m_state.duration;
@@ -1279,7 +1148,7 @@ void App::openMediaInfo() {
     if (!info.container.empty()) row(tr(Str::Field_Container), info.container);
     if (info.bitrateKbps > 0.0) {
         wchar_t buffer[64]{};
-        swprintf_s(buffer, 64, L"%.0f kbps", info.bitrateKbps);
+        swprintf(buffer, 64, L"%.0f kbps", info.bitrateKbps);
         row(tr(Str::Field_Bitrate), buffer);
     }
     if (info.fileSize > 0) row(tr(Str::Field_FileSize), formatSize(info.fileSize));
@@ -1357,69 +1226,47 @@ void App::resetLayout() {
 void App::setWindowPosition(int preset) {
     if (m_fullscreen) return;
 
-    RECT window{};
-    GetWindowRect(m_hwnd, &window);
-    const int width = window.right - window.left;
-    const int height = window.bottom - window.top;
+    const platform::RectI window = m_window->windowRect();
+    const int width = window.width;
+    const int height = window.height;
 
-    MONITORINFO monitor{};
-    monitor.cbSize = sizeof(monitor);
-    GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
-    const RECT& work = monitor.rcWork;
+    const auto entries = m_window->monitors();
+    const int current = m_window->monitorIndexForWindow();
+    if (entries.empty()) return;
+    const platform::RectI work = entries[size_t(std::clamp(current, 0, int(entries.size()) - 1))].work;
 
-    const int columns[3] = {work.left, work.left + (work.right - work.left - width) / 2,
-                            work.right - width};
-    const int rows[3] = {work.top, work.top + (work.bottom - work.top - height) / 2,
-                         work.bottom - height};
+    const int columns[3] = {work.x, work.x + (work.width - width) / 2, work.right() - width};
+    const int rows[3] = {work.y, work.y + (work.height - height) / 2, work.bottom() - height};
 
     preset = std::clamp(preset, 0, 8);
-    if (IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
-    SetWindowPos(m_hwnd, nullptr, columns[preset % 3], rows[preset / 3], 0, 0,
-                 SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    if (m_window->isMaximized()) m_window->restore();
+    m_window->moveTo(columns[preset % 3], rows[preset / 3]);
 }
 
 // Move the window (or the fullscreen surface) to another monitor, keeping its
 // size and centering it inside that monitor's work area.
 void App::moveToMonitor(int index) {
-    const auto entries = enumerateMonitors();
+    const auto entries = m_window->monitors();
     if (index < 0 || index >= int(entries.size())) return;
-    const MonitorEntry& entry = entries[size_t(index)];
+    const platform::MonitorInfo& entry = entries[size_t(index)];
 
     if (m_fullscreen) {
-        SetWindowPos(m_hwnd, HWND_TOP, entry.rect.left, entry.rect.top,
-                     entry.rect.right - entry.rect.left,
-                     entry.rect.bottom - entry.rect.top,
-                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+        m_window->setRect(entry.bounds);
     } else {
-        RECT window{};
-        GetWindowRect(m_hwnd, &window);
-        const int width = window.right - window.left;
-        const int height = window.bottom - window.top;
-        if (IsZoomed(m_hwnd)) ShowWindow(m_hwnd, SW_RESTORE);
-        const int x = entry.work.left + (entry.work.right - entry.work.left - width) / 2;
-        const int y = entry.work.top + (entry.work.bottom - entry.work.top - height) / 2;
-        SetWindowPos(m_hwnd, nullptr, x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER);
-
-        MONITORINFO info{};
-        info.cbSize = sizeof(info);
-        if (GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &info)) {
-            m_dpi = float(GetDpiForWindow(m_hwnd));
-        }
+        const platform::RectI window = m_window->windowRect();
+        if (m_window->isMaximized()) m_window->restore();
+        const int x = entry.work.x + (entry.work.width - window.width) / 2;
+        const int y = entry.work.y + (entry.work.height - window.height) / 2;
+        m_window->moveTo(x, y);
+        m_dpi = m_window->dpi();
     }
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Toast_MovedToDisplay), entry.systemNo);
+    swprintf(buffer, 64, tr(Str::Toast_MovedToDisplay), entry.systemNo);
     showToast(buffer);
 }
 
-int App::currentMonitorIndex() const {
-    const HMONITOR current = MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
-    const auto entries = enumerateMonitors();
-    for (int i = 0; i < int(entries.size()); ++i) {
-        if (entries[size_t(i)].handle == current) return i;
-    }
-    return 0;
-}
+int App::currentMonitorIndex() const { return m_window->monitorIndexForWindow(); }
 
 // "全屏+" is fullscreen with the chrome hidden; the pre-fullscreen visibility
 // is restored in toggleFullscreen() when leaving. A plain fullscreen keeps the
@@ -1449,7 +1296,7 @@ void App::setRotation(int degrees) {
     if (m_player) m_player->setRotation(m_rotation);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, tr(Str::Format_Rotation), m_rotation);
+    swprintf(buffer, 32, tr(Str::Format_Rotation), m_rotation);
     showToast(buffer);
 }
 
@@ -1491,7 +1338,7 @@ void App::adjustEqualizer(int property, int delta) {
 
     const wchar_t* const kNames[] = {tr(Str::Picture_Brightness), tr(Str::Picture_Contrast), tr(Str::Picture_Saturation), tr(Str::Picture_Gamma)};
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_NameCount), kNames[property], m_equalizer[property]);
+    swprintf(buffer, 64, tr(Str::Format_NameCount), kNames[property], m_equalizer[property]);
     showToast(buffer);
 }
 
@@ -1695,7 +1542,7 @@ void App::setSubtitleFontSize(int delta) {
     m_config.save();
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_SubtitleSize), m_config.subtitleFontSize);
+    swprintf(buffer, 64, tr(Str::Format_SubtitleSize), m_config.subtitleFontSize);
     showToast(buffer);
 }
 
@@ -1713,7 +1560,7 @@ void App::setSubtitleDelaySeconds(double seconds) {
     m_player->setSubtitleDelay(m_subtitleDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_SubtitleDelay), m_subtitleDelay);
+    swprintf(buffer, 64, tr(Str::Format_SubtitleDelay), m_subtitleDelay);
     showToast(buffer);
 }
 
@@ -1723,7 +1570,7 @@ void App::setAudioDelaySeconds(double seconds) {
     m_player->setAudioDelay(m_audioDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_AudioDelay), m_audioDelay);
+    swprintf(buffer, 64, tr(Str::Format_AudioDelay), m_audioDelay);
     showToast(buffer);
 }
 
@@ -1744,14 +1591,14 @@ void App::setVolumePercent(double percent) {
     }
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, tr(Str::Format_Volume), percent);
+    swprintf(buffer, 64, tr(Str::Format_Volume), percent);
     showToast(buffer);
 }
 
 void App::openConfigFolder() {
     const std::wstring directory = Config::defaultDirectory();
-    CreateDirectoryW(directory.c_str(), nullptr);
-    ShellExecuteW(nullptr, L"open", directory.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    pal::ensureDirectory(directory);
+    pal::openExternally(directory);
 }
 
 // Hard reset of preferences: Config keeps the saved playlist, everything else
@@ -1771,7 +1618,7 @@ void App::resetAllSettings() {
     if (m_player) {
         m_player->setHardwareDecoding(HwDecMode::Auto);
         m_player->setAudioDevice(L"auto");
-        m_player->setOutputFormat(DXGI_FORMAT_B8G8R8A8_UNORM);
+        m_player->setOutputFormat(PixelFormat::Bgra8);
         m_player->setSubtitleDelay(0.0);
         m_player->setAudioDelay(0.0);
     }
@@ -1933,9 +1780,9 @@ void App::buildContextMenu(float x, float y) {
     for (double value : kDelays) {
         wchar_t label[48]{};
         if (value == 0.0) {
-            swprintf_s(label, 48, tr(Str::Reset_Button));
+            swprintf(label, 48, tr(Str::Reset_Button));
         } else {
-            swprintf_s(label, 48, tr(Str::Format_SecondsSigned), value);
+            swprintf(label, 48, tr(Str::Format_SecondsSigned), value);
         }
         subtitleDelay.push_back(
             leaf(label, ContextAction::SetSubtitleDelay, hasMedia, false, int(value * 1000.0),
@@ -1979,7 +1826,7 @@ void App::buildContextMenu(float x, float y) {
     static const int kRotations[] = {0, 90, 180, 270};
     for (int degrees : kRotations) {
         wchar_t label[32]{};
-        swprintf_s(label, 32, L"%d°", degrees);
+        swprintf(label, 32, L"%d°", degrees);
         rotationItems.push_back(leaf(label, ContextAction::SetRotation, hasMedia,
                                      m_rotation == degrees, degrees));
     }
@@ -2020,7 +1867,7 @@ void App::buildContextMenu(float x, float y) {
         steps.push_back(leaf(tr(Str::Reset), ContextAction::Equalizer, true, false, i * 3 + 2,
                              true));
         wchar_t label[48]{};
-        swprintf_s(label, 48, tr(Str::Format_NameParen), kEqualizerNames[i], m_equalizer[i]);
+        swprintf(label, 48, tr(Str::Format_NameParen), kEqualizerNames[i], m_equalizer[i]);
         equalizerItems.push_back(node(label, std::move(steps)));
     }
     equalizerItems.push_back(
@@ -2073,9 +1920,9 @@ void App::buildContextMenu(float x, float y) {
     for (double value : kAudioDelays) {
         wchar_t label[48]{};
         if (value == 0.0) {
-            swprintf_s(label, 48, tr(Str::Reset_Button));
+            swprintf(label, 48, tr(Str::Reset_Button));
         } else {
-            swprintf_s(label, 48, tr(Str::Format_SecondsSigned), value);
+            swprintf(label, 48, tr(Str::Format_SecondsSigned), value);
         }
         audioDelayItems.push_back(leaf(
             label, ContextAction::AudioDelay, hasMedia, false, int(value * 1000.0), false,
@@ -2145,15 +1992,13 @@ void App::buildContextMenu(float x, float y) {
                                true, m_plusFullscreen, -1, false, L"Ctrl+Enter"));
 
     std::vector<ContextMenuItem> monitorItems;
-    const auto monitorEntries = enumerateMonitors();
-    const HMONITOR currentHandle =
-        MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST);
-    for (int i = 0; i < int(monitorEntries.size()); ++i) {
-        const MonitorEntry& entry = monitorEntries[size_t(i)];
+    const auto monitorEntries = m_window->monitors();
+    const int currentMonitor = m_window->monitorIndexForWindow();
+    for (const auto& entry : monitorEntries) {
         wchar_t label[64]{};
-        swprintf_s(label, 64, tr(Str::Format_Display), entry.systemNo);
+        swprintf(label, 64, tr(Str::Format_Display), entry.systemNo);
         monitorItems.push_back(leaf(label, ContextAction::MonitorSelect, true,
-                                    entry.handle == currentHandle, i));
+                                    entry.index == currentMonitor, entry.index));
     }
     screenItems.push_back(node(tr(Str::Menu_Display), std::move(monitorItems)));
     m_contextItems.push_back(node(tr(Str::Menu_Screen), std::move(screenItems)));
@@ -2406,7 +2251,7 @@ void App::setSpeedIndex(int index) {
     if (m_player) m_player->setSpeed(kSpeeds[index]);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, tr(Str::Format_Speed), kSpeeds[index]);
+    swprintf(buffer, 32, tr(Str::Format_Speed), kSpeeds[index]);
     showToast(buffer);
 }
 
@@ -2427,48 +2272,29 @@ void App::cycleRotation() {
     if (m_player) m_player->setRotation(m_rotation);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, tr(Str::Format_Rotation), m_rotation);
+    swprintf(buffer, 32, tr(Str::Format_Rotation), m_rotation);
     showToast(buffer);
 }
 
 void App::toggleAlwaysOnTop() {
     m_alwaysOnTop = !m_alwaysOnTop;
-    SetWindowPos(m_hwnd, m_alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    m_window->setAlwaysOnTop(m_alwaysOnTop);
     showToast(m_alwaysOnTop ? tr(Str::AlwaysOnTopOn) : tr(Str::AlwaysOnTopOff));
 }
 
 void App::loadSubtitleDialog() {
     if (!m_player) return;
 
-    ComPtr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&dialog)))) {
-        return;
-    }
-
-    COMDLG_FILTERSPEC filters[] = {
+    const std::vector<pal::FileFilter> filters = {
         {tr(Str::FileFilter_Subtitle), L"*.srt;*.ass;*.ssa;*.vtt;*.sub"},
         {tr(Str::FileFilter_All), L"*.*"},
     };
-    dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetTitle(tr(Str::Command_LoadSubtitle));
+    const std::vector<std::wstring> files = pal::openFilesDialog(
+        m_window->nativeHandle(), tr(Str::Command_LoadSubtitle), filters);
+    if (files.empty()) return;
 
-    DWORD options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options))) {
-        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST);
-    }
-
-    if (FAILED(dialog->Show(m_hwnd))) return;
-
-    ComPtr<IShellItem> item;
-    if (FAILED(dialog->GetResult(&item))) return;
-
-    PWSTR path = nullptr;
-    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-        showToast(m_player->loadSubtitle(path) ? tr(Str::Toast_SubtitleLoaded) : tr(Str::Toast_SubtitleFailed));
-        CoTaskMemFree(path);
-    }
+    const bool loaded = m_player->loadSubtitle(files[0]);
+    showToast(loaded ? tr(Str::Toast_SubtitleLoaded) : tr(Str::Toast_SubtitleFailed));
 }
 
 void App::handleContextAction(ContextAction action) {
@@ -2513,7 +2339,7 @@ void App::handleContextAction(ContextAction action) {
             toggleSettings();
             break;
         case ContextAction::Exit:
-            PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+            m_window->requestQuit();
             break;
         case ContextAction::None:
             break;
@@ -2596,15 +2422,13 @@ void App::tooltipForTitle(TitleButton button, std::wstring& label,
 void App::revealInExplorer(int index) {
     if (index < 0 || index >= int(m_playlist.size())) return;
 
-    const std::wstring arguments = L"/select,\"" + m_playlist[size_t(index)] + L"\"";
-    ShellExecuteW(nullptr, L"open", L"explorer.exe", arguments.c_str(), nullptr,
-                  SW_SHOWNORMAL);
+    pal::revealInFileManager(m_playlist[size_t(index)]);
 }
 
 bool App::isSelected(const std::wstring& path) const {
     if (path.empty()) return false;
     for (const auto& selected : m_selection) {
-        if (lstrcmpiW(selected.c_str(), path.c_str()) == 0) return true;
+        if (pal::equalsIgnoreCase(selected, path)) return true;
     }
     return false;
 }
@@ -2627,7 +2451,7 @@ void App::toggleSelection(int index) {
 
     const std::wstring& path = m_playlist[size_t(index)];
     for (auto it = m_selection.begin(); it != m_selection.end(); ++it) {
-        if (lstrcmpiW(it->c_str(), path.c_str()) == 0) {
+        if (pal::equalsIgnoreCase(*it, path)) {
             m_selection.erase(it);
             return;
         }
@@ -2676,7 +2500,7 @@ void App::moveSelection(int delta) {
     m_playlistIndex = -1;
     if (!m_currentPath.empty()) {
         for (int i = 0; i < count; ++i) {
-            if (lstrcmpiW(m_playlist[size_t(i)].c_str(), m_currentPath.c_str()) == 0) {
+            if (pal::equalsIgnoreCase(m_playlist[size_t(i)], m_currentPath)) {
                 m_playlistIndex = i;
                 break;
             }
@@ -2708,7 +2532,7 @@ void App::moveSelectionTo(int dropIndex) {
     m_playlistIndex = -1;
     if (!m_currentPath.empty()) {
         for (int i = 0; i < int(m_playlist.size()); ++i) {
-            if (lstrcmpiW(m_playlist[size_t(i)].c_str(), m_currentPath.c_str()) == 0) {
+            if (pal::equalsIgnoreCase(m_playlist[size_t(i)], m_currentPath)) {
                 m_playlistIndex = i;
                 break;
             }
@@ -2760,7 +2584,7 @@ void App::removeSelected() {
         m_playlistIndex = -1;
         if (!m_currentPath.empty()) {
             for (int i = 0; i < int(m_playlist.size()); ++i) {
-                if (lstrcmpiW(m_playlist[size_t(i)].c_str(), m_currentPath.c_str()) == 0) {
+                if (pal::equalsIgnoreCase(m_playlist[size_t(i)], m_currentPath)) {
                     m_playlistIndex = i;
                     break;
                 }
@@ -2772,177 +2596,179 @@ void App::removeSelected() {
         std::clamp(m_playlistScroll, 0.0f, m_ui.playlistMaxScroll(int(m_playlist.size())));
 }
 
-void App::onKeyDown(WPARAM key) {
+void App::onKeyDown(platform::Key key) {
     if (!m_player) return;
 
-    if (key >= '0' && key <= '9' && m_state.duration > 0.0) {
-        m_player->seek(m_state.duration * double(key - '0') / 10.0);
+    if (key >= platform::Key::Digit0 && key <= platform::Key::Digit9 &&
+        m_state.duration > 0.0) {
+        const int digit = int(key) - int(platform::Key::Digit0);
+        m_player->seek(m_state.duration * double(digit) / 10.0);
         return;
     }
 
-    if (GetKeyState(VK_CONTROL) & 0x8000) {
-        if (key == 'A' && m_playlistOpen) {
+    if (m_window->modifierDown(platform::Modifier::Ctrl)) {
+        if (key == platform::Key::A && m_playlistOpen) {
             selectAll();
             return;
         }
-        if (key == 'D') {
+        if (key == platform::Key::D) {
             addFavorite(m_currentPath);
             return;
         }
-        if (key == VK_RETURN) {
+        if (key == platform::Key::Return) {
             toggleFullscreenPlus();
             return;
         }
-        if (key == VK_F1) {
+        if (key == platform::Key::F1) {
             openMediaInfo();
             return;
         }
-        if (key == VK_UP && m_playlistOpen) {
+        if (key == platform::Key::Up && m_playlistOpen) {
             moveSelection(-1);
             return;
         }
-        if (key == VK_DOWN && m_playlistOpen) {
+        if (key == platform::Key::Down && m_playlistOpen) {
             moveSelection(1);
             return;
         }
-        if (key == VK_LEFT) {
+        if (key == platform::Key::Left) {
             seekRelative(-30.0);
             return;
         }
-        if (key == VK_RIGHT) {
+        if (key == platform::Key::Right) {
             seekRelative(30.0);
             return;
         }
-        if (key == 'M') {
+        if (key == platform::Key::M) {
             toggleMute();
             return;
         }
-        if (key == 'W') {
+        if (key == platform::Key::W) {
             closeMedia();
             return;
         }
-        if (key == 'Q') {
-            PostMessageW(m_hwnd, WM_CLOSE, 0, 0);
+        if (key == platform::Key::Q) {
+            m_window->requestQuit();
             return;
         }
     }
 
     switch (key) {
-        case VK_SPACE:
+        case platform::Key::Space:
             resumeOrPlay();
             break;
-        case 'X':
-        case VK_BACK:
+        case platform::Key::X:
+        case platform::Key::Backspace:
             stopPlayback();
             break;
-        case VK_PRIOR:
+        case platform::Key::PageUp:
             prevTrack();
             break;
-        case VK_NEXT:
+        case platform::Key::PageDown:
             nextTrack();
             break;
-        case VK_LEFT:
+        case platform::Key::Left:
             seekTo(std::clamp(float((m_state.position - 5.0) / std::max(m_state.duration, 0.001)),
                               0.0f, 1.0f));
             break;
-        case VK_RIGHT:
+        case platform::Key::Right:
             seekTo(std::clamp(float((m_state.position + 5.0) / std::max(m_state.duration, 0.001)),
                               0.0f, 1.0f));
             break;
-        case VK_UP:
-            onWheel(WHEEL_DELTA);
+        case platform::Key::Up:
+            onWheel(platform::kWheelDelta);
             break;
-        case VK_DOWN:
-            onWheel(-WHEEL_DELTA);
+        case platform::Key::Down:
+            onWheel(-platform::kWheelDelta);
             break;
-        case 'O':
-            if (GetKeyState(VK_CONTROL) & 0x8000) {
+        case platform::Key::O:
+            if (m_window->modifierDown(platform::Modifier::Ctrl)) {
                 openFolderDialog();
             } else {
                 openFileDialog();
             }
             break;
-        case 'A':
+        case platform::Key::A:
             cycleAudio();
             break;
-        case 'S':
+        case platform::Key::S:
             cycleSubtitle();
             break;
-        case 'V':
+        case platform::Key::V:
             toggleSubtitles();
             break;
-        case 'N':
+        case platform::Key::N:
             nextTrack();
             break;
-        case 'P':
+        case platform::Key::P:
             prevTrack();
             break;
-        case 'L':
+        case platform::Key::L:
             togglePlaylist();
             break;
-        case VK_OEM_4:
+        case platform::Key::BracketLeft:
             cycleSpeed(-1);
             break;
-        case VK_OEM_6:
+        case platform::Key::BracketRight:
             cycleSpeed(1);
             break;
-        case VK_OEM_5:
+        case platform::Key::Backslash:
             m_player->setSpeed(1.0);
             break;
-        case VK_HOME:
+        case platform::Key::Home:
             m_player->seek(0.0);
             m_state.position = 0.0;
             break;
-        case VK_END:
+        case platform::Key::End:
             if (m_state.duration > 0.0) {
                 m_player->seek(m_state.duration);
                 m_state.position = m_state.duration;
             }
             break;
-        case VK_F11:
+        case platform::Key::F11:
             toggleFullscreen();
             break;
         // Function keys mirror the bottom of the context menu.
-        case VK_F1:
+        case platform::Key::F1:
             openAbout();
             break;
-        case VK_F2:
+        case platform::Key::F2:
             takeScreenshot();
             break;
-        case VK_F3:
+        case platform::Key::F3:
             openFileDialog();
             break;
-        case VK_F4:
+        case platform::Key::F4:
             closeMedia();
             break;
-        case VK_F5:
+        case platform::Key::F5:
             toggleSettings();
             break;
-        case VK_F6:
+        case platform::Key::F6:
             togglePlaylist();
             break;
-        case VK_F7:
+        case platform::Key::F7:
             toggleControlBar();
             break;
-        case VK_OEM_PERIOD:
+        case platform::Key::Period:
             stepFrame();
             break;
-        case 'Z':
-            adjustSubtitleDelay((GetKeyState(VK_SHIFT) & 0x8000) ? 0.1 : -0.1);
+        case platform::Key::Z:
+            adjustSubtitleDelay((m_window->modifierDown(platform::Modifier::Shift)) ? 0.1 : -0.1);
             break;
-        case 'C':
-            adjustAudioDelay((GetKeyState(VK_SHIFT) & 0x8000) ? 0.1 : -0.1);
+        case platform::Key::C:
+            adjustAudioDelay((m_window->modifierDown(platform::Modifier::Shift)) ? 0.1 : -0.1);
             break;
-        case VK_DELETE:
+        case platform::Key::Delete:
             if (m_playlistOpen) {
                 removeSelected();
             }
             break;
-        case 'F':
-        case VK_RETURN:
+        case platform::Key::F:
+        case platform::Key::Return:
             toggleFullscreen();
             break;
-        case VK_ESCAPE:
+        case platform::Key::Escape:
             if (m_infoOpen) {
                 m_infoOpen = false;
             } else if (m_contextOpen) {
@@ -2958,8 +2784,8 @@ void App::onKeyDown(WPARAM key) {
                 clearSelection();
             }
             break;
-        case VK_OEM_COMMA:
-            if (GetKeyState(VK_CONTROL) & 0x8000) {
+        case platform::Key::Comma:
+            if (m_window->modifierDown(platform::Modifier::Ctrl)) {
                 toggleSettings();
             }
             break;
@@ -2968,21 +2794,15 @@ void App::onKeyDown(WPARAM key) {
     }
 }
 
-void App::onDrop(HDROP drop) {
-    POINT point{};
-    DragQueryPoint(drop, &point);
-    const gfx::Point dip = toDip(point.x, point.y);
+void App::onDropFiles(const std::vector<std::wstring>& dropped, int dropX, int dropY) {
+    const gfx::Point dip = toDip(dropX, dropY);
     const bool ontoPlaylist = m_playlistOpen && !m_settingsOpen &&
                               m_ui.playlistContains(dip.x, dip.y);
 
-    const UINT count = DragQueryFileW(drop, 0xFFFFFFFF, nullptr, 0);
     std::vector<std::wstring> files;
     std::vector<std::wstring> folders;
 
-    for (UINT i = 0; i < count; ++i) {
-        wchar_t path[MAX_PATH]{};
-        if (DragQueryFileW(drop, i, path, MAX_PATH) == 0) continue;
-
+    for (const auto& path : dropped) {
         std::error_code ec;
         if (std::filesystem::is_directory(path, ec)) {
             folders.emplace_back(path);
@@ -2994,7 +2814,6 @@ void App::onDrop(HDROP drop) {
             files.emplace_back(path);
         }
     }
-    DragFinish(drop);
 
     if (ontoPlaylist) {
         std::vector<std::wstring> additions;
@@ -3008,7 +2827,7 @@ void App::onDrop(HDROP drop) {
                 collectVideos(folder, collected);
                 std::sort(collected.begin(), collected.end(),
                           [](const std::wstring& a, const std::wstring& b) {
-                              return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
+                              return pal::naturalCompare(a, b) < 0;
                           });
                 additions.insert(additions.end(), collected.begin(), collected.end());
             }
@@ -3234,7 +3053,7 @@ void App::openSingleOrSeries(const std::wstring& path) {
 
     int index = 0;
     for (int i = 0; i < int(series.size()); ++i) {
-        if (lstrcmpiW(series[size_t(i)].c_str(), path.c_str()) == 0) {
+        if (pal::equalsIgnoreCase(series[size_t(i)], path)) {
             index = i;
             break;
         }
@@ -3357,8 +3176,8 @@ void App::handleSettingsAction(SettingsAction action) {
             if (m_renderer.setHdrEnabled(next)) {
                 m_config.hdrEnabled = next;
                 if (m_player) {
-                    m_player->setOutputFormat(next ? DXGI_FORMAT_R10G10B10A2_UNORM
-                                                   : DXGI_FORMAT_B8G8R8A8_UNORM);
+                    m_player->setOutputFormat(next ? PixelFormat::Rgb10A2
+                                                   : PixelFormat::Bgra8);
                 }
                 m_config.save();
             }
@@ -3404,45 +3223,14 @@ void App::handleSettingsAction(SettingsAction action) {
 }
 
 void App::openFileDialog() {
-    ComPtr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&dialog)))) {
-        return;
-    }
-
-    COMDLG_FILTERSPEC filters[] = {
-        {tr(Str::FileFilter_Video), L"*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.ts;*.m4v;*.mpg;*.wmv"},
+    const std::vector<pal::FileFilter> filters = {
+        {tr(Str::FileFilter_Video),
+         L"*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.ts;*.m4v;*.mpg;*.wmv"},
         {tr(Str::FileFilter_All), L"*.*"},
     };
-    dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetTitle(tr(Str::Command_OpenVideo));
 
-    DWORD options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options))) {
-        dialog->SetOptions(options | FOS_FORCEFILESYSTEM | FOS_FILEMUSTEXIST |
-                           FOS_ALLOWMULTISELECT);
-    }
-
-    if (FAILED(dialog->Show(m_hwnd))) return;
-
-    ComPtr<IShellItemArray> results;
-    if (FAILED(dialog->GetResults(&results))) return;
-
-    DWORD count = 0;
-    if (FAILED(results->GetCount(&count)) || count == 0) return;
-
-    std::vector<std::wstring> files;
-    files.reserve(count);
-    for (DWORD i = 0; i < count; ++i) {
-        ComPtr<IShellItem> item;
-        if (FAILED(results->GetItemAt(i, &item))) continue;
-
-        PWSTR path = nullptr;
-        if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-            files.emplace_back(path);
-            CoTaskMemFree(path);
-        }
-    }
+    const std::vector<std::wstring> files = pal::openFilesDialog(
+        m_window->nativeHandle(), tr(Str::Command_OpenVideo), filters);
 
     if (files.size() == 1) {
         openSingleOrSeries(files[0]);
@@ -3452,29 +3240,9 @@ void App::openFileDialog() {
 }
 
 void App::openFolderDialog() {
-    ComPtr<IFileOpenDialog> dialog;
-    if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
-                                IID_PPV_ARGS(&dialog)))) {
-        return;
-    }
-
-    DWORD options = 0;
-    if (SUCCEEDED(dialog->GetOptions(&options))) {
-        dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
-                           FOS_PATHMUSTEXIST);
-    }
-    dialog->SetTitle(tr(Str::Command_OpenFolder));
-
-    if (FAILED(dialog->Show(m_hwnd))) return;
-
-    ComPtr<IShellItem> item;
-    if (FAILED(dialog->GetResult(&item))) return;
-
-    PWSTR path = nullptr;
-    if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-        scanFolder(path);
-        CoTaskMemFree(path);
-    }
+    const std::wstring folder =
+        pal::pickFolderDialog(m_window->nativeHandle(), tr(Str::Command_OpenFolder));
+    if (!folder.empty()) scanFolder(folder);
 }
 
 void App::collectVideos(const std::wstring& folder, std::vector<std::wstring>& out) const {
@@ -3499,7 +3267,7 @@ void App::scanFolder(const std::wstring& folder) {
 
     std::sort(files.begin(), files.end(),
               [](const std::wstring& a, const std::wstring& b) {
-                  return StrCmpLogicalW(a.c_str(), b.c_str()) < 0;
+                  return pal::naturalCompare(a, b) < 0;
               });
 
     openFiles(files, 0);
@@ -3514,7 +3282,7 @@ void App::insertIntoPlaylist(const std::vector<std::wstring>& files, int index) 
 
         bool exists = false;
         for (const auto& existing : m_playlist) {
-            if (lstrcmpiW(existing.c_str(), file.c_str()) == 0) {
+            if (pal::equalsIgnoreCase(existing, file)) {
                 exists = true;
                 break;
             }
@@ -3523,7 +3291,7 @@ void App::insertIntoPlaylist(const std::vector<std::wstring>& files, int index) 
 
         bool duplicated = false;
         for (const auto& added : additions) {
-            if (lstrcmpiW(added.c_str(), file.c_str()) == 0) {
+            if (pal::equalsIgnoreCase(added, file)) {
                 duplicated = true;
                 break;
             }
@@ -3543,7 +3311,7 @@ void App::insertIntoPlaylist(const std::vector<std::wstring>& files, int index) 
     m_playlistIndex = -1;
     if (!current.empty()) {
         for (int i = 0; i < int(m_playlist.size()); ++i) {
-            if (lstrcmpiW(m_playlist[size_t(i)].c_str(), current.c_str()) == 0) {
+            if (pal::equalsIgnoreCase(m_playlist[size_t(i)], current)) {
                 m_playlistIndex = i;
                 break;
             }
@@ -3563,30 +3331,14 @@ void App::insertIntoPlaylist(const std::vector<std::wstring>& files, int index) 
     m_idle = 0.0f;
 }
 
-void App::toggleMaximize() {
-    ShowWindow(m_hwnd, IsZoomed(m_hwnd) ? SW_RESTORE : SW_MAXIMIZE);
-}
+void App::toggleMaximize() { m_window->toggleMaximize(); }
 
-void App::toggleFullscreen() {    if (!m_fullscreen) {
-        GetWindowRect(m_hwnd, &m_savedRect);
-        m_savedStyle = GetWindowLongPtrW(m_hwnd, GWL_STYLE);
-
-        MONITORINFO info{};
-        info.cbSize = sizeof(info);
-        GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &info);
-
-        SetWindowLongPtrW(m_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-        SetWindowPos(m_hwnd, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top,
-                     info.rcMonitor.right - info.rcMonitor.left,
-                     info.rcMonitor.bottom - info.rcMonitor.top,
-                     SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+void App::toggleFullscreen() {
+    if (!m_fullscreen) {
+        m_window->enterFullscreen();
         m_fullscreen = true;
     } else {
-        SetWindowLongPtrW(m_hwnd, GWL_STYLE, m_savedStyle);
-        SetWindowPos(m_hwnd, nullptr, m_savedRect.left, m_savedRect.top,
-                     m_savedRect.right - m_savedRect.left,
-                     m_savedRect.bottom - m_savedRect.top,
-                     SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
+        m_window->leaveFullscreen();
         m_fullscreen = false;
 
         // Leaving "全屏+" restores whatever chrome was visible before it.
@@ -3606,223 +3358,99 @@ void App::seekTo(float ratio) {
     m_state.position = target;
 }
 
-LRESULT CALLBACK App::WndProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
-    App* self = reinterpret_cast<App*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+// ---------------------------------------------------------------- events --
 
-    if (message == WM_NCCREATE) {
-        auto* create = reinterpret_cast<CREATESTRUCTW*>(lParam);
-        self = reinterpret_cast<App*>(create->lpCreateParams);
-        self->m_hwnd = hwnd;
-        SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(self));
-    }
-
-    if (self) {
-        return self->handle(message, wParam, lParam);
-    }
-    return DefWindowProcW(hwnd, message, wParam, lParam);
+void App::onPaint() {
+    // The UI is redrawn every frame from run(); a paint request only needs the
+    // invalidated region cleared, which the platform already did.
 }
 
-LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
-    switch (message) {
-        case WM_SIZE:
-            onResize(LOWORD(lParam), HIWORD(lParam));
-            return 0;
+void App::onDpiChanged(float dpi) {
+    m_dpi = dpi;
+}
 
-        case WM_DPICHANGED: {
-            m_dpi = float(HIWORD(wParam));
-            auto* suggested = reinterpret_cast<RECT*>(lParam);
-            SetWindowPos(m_hwnd, nullptr, suggested->left, suggested->top,
-                         suggested->right - suggested->left,
-                         suggested->bottom - suggested->top,
-                         SWP_NOZORDER | SWP_NOACTIVATE);
-            return 0;
+void App::onClose() { m_running = false; }
+
+void App::onRightDown(int x, int y) {
+    m_mouseDip = toDip(x, y);
+    m_menuOpen = false;
+    m_contextOpen = false;
+    m_infoOpen = false;
+
+    if (m_playlistOpen) {
+        const int row = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
+        if (row >= 0 && row < int(m_playlist.size())) {
+            if (!isSelected(m_playlist[size_t(row)])) {
+                selectOnly(row);
+            }
+            m_selectionAnchor = row;
+            m_menuOpen = true;
+            m_menuIndex = row;
+            m_menuX = m_mouseDip.x;
+            m_menuY = m_mouseDip.y;
+            return;
         }
-
-        case WM_MOUSEMOVE:
-            onMouseMove(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            return 0;
-
-        case WM_LBUTTONDBLCLK: {
-            m_mouseDip = toDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-
-            if (!m_fullscreen) {
-                if (m_playlistOpen) {
-                    const int row = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
-                    if (row >= 0 && row < int(m_playlist.size())) {
-                        selectOnly(row);
-                        playIndex(row);
-                        return 0;
-                    }
-                }
-
-                if (m_ui.titleButtonAt(m_mouseDip.x, m_mouseDip.y) == TitleButton::None &&
-                    m_mouseDip.y < m_ui.titleBarHeight()) {
-                    toggleMaximize();
-                    return 0;
-                }
-            }
-
-            // Double-click on the video surface toggles play/pause.
-            if (m_ui.hitTest(m_mouseDip.x, m_mouseDip.y) == Hit::None) {
-                resumeOrPlay();
-            }
-            return 0;
-        }
-
-        case WM_LBUTTONDOWN:
-            SetCapture(m_hwnd);
-            onLeftDown(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            return 0;
-
-        case WM_RBUTTONDOWN: {
-            m_mouseDip = toDip(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            m_menuOpen = false;
-            m_contextOpen = false;
-            m_infoOpen = false;
-
-            if (m_playlistOpen) {
-                const int row = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
-                if (row >= 0 && row < int(m_playlist.size())) {
-                    if (!isSelected(m_playlist[size_t(row)])) {
-                        selectOnly(row);
-                    }
-                    m_selectionAnchor = row;
-                    m_menuOpen = true;
-                    m_menuIndex = row;
-                    m_menuX = m_mouseDip.x;
-                    m_menuY = m_mouseDip.y;
-                    return 0;
-                }
-            }
-
-            buildContextMenu(m_mouseDip.x, m_mouseDip.y);
-            return 0;
-        }
-
-        case WM_LBUTTONUP:
-            ReleaseCapture();
-            onLeftUp(GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
-            return 0;
-
-        case WM_MOUSEWHEEL:
-            onWheel(GET_WHEEL_DELTA_WPARAM(wParam));
-            return 0;
-
-        case WM_KEYDOWN:
-            onKeyDown(wParam);
-            return 0;
-
-        case WM_DROPFILES:
-            onDrop(reinterpret_cast<HDROP>(wParam));
-            return 0;
-
-        case WM_GETMINMAXINFO: {
-            auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-            // Minimum size is expressed in DIPs; convert to physical pixels so
-            // the chrome stays usable at 125%/150% display scaling.
-            const float minScale = m_dpi / 96.0f;
-            info->ptMinTrackSize.x = int(760.0f * minScale);
-            info->ptMinTrackSize.y = int(560.0f * minScale);
-
-            MONITORINFO monitor{};
-            monitor.cbSize = sizeof(monitor);
-            GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &monitor);
-            info->ptMaxPosition.x = monitor.rcWork.left - monitor.rcMonitor.left;
-            info->ptMaxPosition.y = monitor.rcWork.top - monitor.rcMonitor.top;
-            info->ptMaxSize.x = monitor.rcWork.right - monitor.rcWork.left;
-            info->ptMaxSize.y = monitor.rcWork.bottom - monitor.rcWork.top;
-            return 0;
-        }
-
-        case WM_NCCALCSIZE:
-            if (wParam == TRUE) {
-                return 0;
-            }
-            break;
-
-        case WM_NCHITTEST: {
-            POINT screen{GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam)};
-            POINT client = screen;
-            ScreenToClient(m_hwnd, &client);
-
-            RECT windowRect{};
-            GetWindowRect(m_hwnd, &windowRect);
-            const int width = windowRect.right - windowRect.left;
-            const int height = windowRect.bottom - windowRect.top;
-            const int border = int(8.0f * m_dpi / 96.0f);
-
-            if (!m_fullscreen && !IsZoomed(m_hwnd)) {
-                const bool left = client.x < border;
-                const bool right = client.x >= width - border;
-                const bool top = client.y < border;
-                const bool bottom = client.y >= height - border;
-
-                if (top && left) return HTTOPLEFT;
-                if (top && right) return HTTOPRIGHT;
-                if (bottom && left) return HTBOTTOMLEFT;
-                if (bottom && right) return HTBOTTOMRIGHT;
-                if (left) return HTLEFT;
-                if (right) return HTRIGHT;
-                if (top) return HTTOP;
-                if (bottom) return HTBOTTOM;
-            }
-
-            if (!m_fullscreen) {
-                const float dipX = float(client.x) * 96.0f / m_dpi;
-                const float dipY = float(client.y) * 96.0f / m_dpi;
-                if (m_ui.titleButtonAt(dipX, dipY) != TitleButton::None) {
-                    return HTCLIENT;
-                }
-            }
-            return HTCLIENT;
-        }
-
-        case WM_NCLBUTTONDBLCLK:
-            if (wParam == HTCAPTION) {
-                toggleMaximize();
-                return 0;
-            }
-            break;
-
-        case WM_SETCURSOR: {
-            if (LOWORD(lParam) == HTCLIENT) {
-                if (m_drag == Drag::Dock) {
-                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
-                    return TRUE;
-                }
-                POINT point{};
-                GetCursorPos(&point);
-                ScreenToClient(m_hwnd, &point);
-                const gfx::Point dip = toDip(point.x, point.y);
-                if (m_ui.dockSplitterAt(dip.x, dip.y)) {
-                    SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
-                    return TRUE;
-                }
-            }
-            break;
-        }
-
-        case WM_ERASEBKGND:
-            return 1;
-
-        case WM_PAINT: {
-            PAINTSTRUCT paint{};
-            BeginPaint(m_hwnd, &paint);
-            EndPaint(m_hwnd, &paint);
-            return 0;
-        }
-
-        case WM_CLOSE:
-            DestroyWindow(m_hwnd);
-            return 0;
-
-        case WM_DESTROY:
-            m_running = false;
-            PostQuitMessage(0);
-            return 0;
-
-        default:
-            break;
     }
-    return DefWindowProcW(m_hwnd, message, wParam, lParam);
+
+    buildContextMenu(m_mouseDip.x, m_mouseDip.y);
+}
+
+void App::onDoubleClick(int x, int y) {
+    m_mouseDip = toDip(x, y);
+
+    if (!m_fullscreen) {
+        if (m_playlistOpen) {
+            const int row = m_ui.playlistIndexAt(m_mouseDip.x, m_mouseDip.y);
+            if (row >= 0 && row < int(m_playlist.size())) {
+                selectOnly(row);
+                playIndex(row);
+                return;
+            }
+        }
+
+        if (m_ui.titleButtonAt(m_mouseDip.x, m_mouseDip.y) == TitleButton::None &&
+            m_mouseDip.y < m_ui.titleBarHeight()) {
+            toggleMaximize();
+            return;
+        }
+    }
+
+    // Double-click on the video surface toggles play/pause.
+    if (m_ui.hitTest(m_mouseDip.x, m_mouseDip.y) == Hit::None) {
+        resumeOrPlay();
+    }
+}
+
+// Frameless hit test: only the resize border is decided here; everything else
+// (caption drag, title buttons) is handled by the app's own mouse handling.
+platform::Region App::regionAt(int x, int y) {
+    if (m_fullscreen || m_window->isMaximized()) return platform::Region::Client;
+
+    int clientWidth = 0;
+    int clientHeight = 0;
+    m_window->clientSize(clientWidth, clientHeight);
+    const int border = int(8.0f * m_dpi / 96.0f);
+
+    const bool left = x < border;
+    const bool right = x >= clientWidth - border;
+    const bool top = y < border;
+    const bool bottom = y >= clientHeight - border;
+
+    if (top && left) return platform::Region::BorderTopLeft;
+    if (top && right) return platform::Region::BorderTopRight;
+    if (bottom && left) return platform::Region::BorderBottomLeft;
+    if (bottom && right) return platform::Region::BorderBottomRight;
+    if (left) return platform::Region::BorderLeft;
+    if (right) return platform::Region::BorderRight;
+    if (top) return platform::Region::BorderTop;
+    if (bottom) return platform::Region::BorderBottom;
+    return platform::Region::Client;
+}
+
+platform::Cursor App::cursorAt(int x, int y) {
+    if (m_drag == Drag::Dock) return platform::Cursor::ResizeWE;
+
+    const gfx::Point dip = toDip(x, y);
+    if (m_ui.dockSplitterAt(dip.x, dip.y)) return platform::Cursor::ResizeWE;
+    return platform::Cursor::Arrow;
 }

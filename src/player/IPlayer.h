@@ -17,6 +17,11 @@ enum class PlayState {
     Error,
 };
 
+enum class PixelFormat {
+    Bgra8,   // 8-bit SDR
+    Rgb10A2, // 10-bit HDR (DXGI_FORMAT_R10G10B10A2_UNORM on Windows)
+};
+
 struct PlayerSnapshot {
     PlayState state = PlayState::Idle;
     double position = 0.0;   // seconds
@@ -120,7 +125,9 @@ public:
     virtual bool loadSubtitle(const std::wstring& path) { (void)path; return false; }
     virtual void setSubtitleVisible(bool visible) { (void)visible; }
     virtual void setSubtitleStyle(const SubtitleStyle& style) { (void)style; }
-    virtual void setOutputFormat(int dxgiFormat) { (void)dxgiFormat; }
+    // Texture format the video output is delivered in. Backends map this to
+    // whatever their native swap chain needs (DXGI_FORMAT on Windows).
+    virtual void setOutputFormat(PixelFormat format) { (void)format; }
 
     // Saves a screenshot (PNG) to the given path; returns success.
     virtual bool screenshot(const std::wstring& path) { (void)path; return false; }

@@ -223,7 +223,7 @@ private:
 
 }  // namespace
 
-DWORD startFileDrag(HWND owner, const std::vector<std::wstring>& paths) {
+DWORD startFileDrag(void* owner, const std::vector<std::wstring>& paths) {
     (void)owner;
     if (paths.empty()) return DROPEFFECT_NONE;
 

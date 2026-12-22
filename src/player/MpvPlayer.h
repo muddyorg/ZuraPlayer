@@ -50,7 +50,7 @@ public:
     bool loadSubtitle(const std::wstring& path) override;
     void setSubtitleVisible(bool visible) override;
     void setSubtitleStyle(const SubtitleStyle& style) override;
-    void setOutputFormat(int dxgiFormat) override;
+    void setOutputFormat(PixelFormat format) override;
     bool screenshot(const std::wstring& path) override;
     void setSubtitleDelay(double seconds) override;
     void setAudioDelay(double seconds) override;

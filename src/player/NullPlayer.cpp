@@ -2,10 +2,9 @@
 #include <algorithm>
 #include <filesystem>
 
-NullPlayer::NullPlayer() {
-    QueryPerformanceFrequency(&m_qpf);
-    QueryPerformanceCounter(&m_last);
-}
+#include "platform/Pal.h"
+
+NullPlayer::NullPlayer() { m_last = pal::monotonicSeconds(); }
 
 bool NullPlayer::open(const std::wstring& path) {
     m_snap = {};
@@ -14,7 +13,7 @@ bool NullPlayer::open(const std::wstring& path) {
     m_snap.speed = m_speed;
     m_snap.title = std::filesystem::path(path).filename().wstring();
     m_snap.state = PlayState::Paused;
-    QueryPerformanceCounter(&m_last);
+    m_last = pal::monotonicSeconds();
     return true;
 }
 
@@ -73,9 +72,8 @@ void NullPlayer::setSpeed(double speed) {
 }
 
 void NullPlayer::tick() {
-    LARGE_INTEGER now;
-    QueryPerformanceCounter(&now);
-    const double dt = double(now.QuadPart - m_last.QuadPart) / double(m_qpf.QuadPart);
+    const double now = pal::monotonicSeconds();
+    const double dt = now - m_last;
     m_last = now;
 
     if (m_snap.state != PlayState::Playing) return;

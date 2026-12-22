@@ -7,7 +7,7 @@
 #include "app/App.h"
 #include "core/FileAssoc.h"
 
-int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
+int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::vector<std::wstring> arguments;
     std::vector<std::wstring> initialFiles;
 
@@ -37,7 +37,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int showCommand) {
     }
 
     App app;
-    if (!app.init(instance, showCommand, initialFiles)) {
+    if (!app.init(initialFiles)) {
         MessageBoxW(nullptr, L"ZuraPlayer 启动失败。", L"ZuraPlayer", MB_ICONERROR | MB_OK);
         return 1;
     }

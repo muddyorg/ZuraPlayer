@@ -222,6 +222,54 @@ std::wstring parentPath(const std::wstring& path) {
     return path.substr(0, slash);
 }
 
+bool equalsIgnoreCase(const std::wstring& left, const std::wstring& right) {
+    if (left.size() != right.size()) return false;
+    for (size_t i = 0; i < left.size(); ++i) {
+        if (std::towlower(left[i]) != std::towlower(right[i])) return false;
+    }
+    return true;
+}
+
+int naturalCompare(const std::wstring& left, const std::wstring& right) {
+    size_t i = 0;
+    size_t j = 0;
+    while (i < left.size() && j < right.size()) {
+        const wchar_t a = std::towlower(left[i]);
+        const wchar_t b = std::towlower(right[j]);
+        const bool aDigit = a >= L'0' && a <= L'9';
+        const bool bDigit = b >= L'0' && b <= L'9';
+        if (aDigit && bDigit) {
+            size_t iEnd = i;
+            size_t jEnd = j;
+            while (iEnd < left.size() && left[iEnd] >= L'0' && left[iEnd] <= L'9') ++iEnd;
+            while (jEnd < right.size() && right[jEnd] >= L'0' && right[jEnd] <= L'9') ++jEnd;
+            const long long va = std::stoll(left.substr(i, iEnd - i));
+            const long long vb = std::stoll(right.substr(j, jEnd - j));
+            if (va != vb) return va < vb ? -1 : 1;
+            i = iEnd;
+            j = jEnd;
+            continue;
+        }
+        if (a != b) return a < b ? -1 : 1;
+        ++i;
+        ++j;
+    }
+    if (i < left.size()) return 1;
+    if (j < right.size()) return -1;
+    return 0;
+}
+
+std::wstring localTimeStamp() {
+    const std::time_t now = std::time(nullptr);
+    std::tm local{};
+    localtime_r(&now, &local);
+    char buffer[32]{};
+    std::strftime(buffer, sizeof(buffer), "%Y%m%d_%H%M%S", &local);
+    std::wstring out;
+    for (const char* p = buffer; *p; ++p) out.push_back(wchar_t(*p));
+    return out;
+}
+
 std::wstring executablePath() {
     std::vector<char> buffer(4096);
     const ssize_t length = ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
@@ -293,5 +341,29 @@ bool unregisterFileAssociations() {
 }
 
 bool areFileAssociationsRegistered() { return fileExists(desktopEntryPath()); }
+
+std::wstring picturesDirectory() {
+    // XDG_PICTURES_DIR is normally "$HOME/Pictures" on modern desktops; the
+    // raw default is good enough and avoids parsing user-dirs.dirs.
+    const std::wstring dir = homeDirectory() + L"/Pictures";
+    ensureDirectory(dir);
+    return dir;
+}
+
+void initRuntime() {
+    // No COM, no DPI awareness: the compositor handles scaling.
+}
+
+std::vector<std::wstring> openFilesDialog(void*, const std::wstring&,
+                                          const std::vector<FileFilter>&) {
+    // TODO(M2): xdg-desktop-portal (org.freedesktop.portal.FileChooser) or a
+    // zenity/kdialog fallback.
+    return {};
+}
+
+std::wstring pickFolderDialog(void*, const std::wstring&) {
+    // TODO(M2): same portal call with the "directory" option.
+    return {};
+}
 
 }  // namespace pal
