@@ -63,6 +63,13 @@ std::wstring fromUtf8(const std::string& text) {
     return out;
 }
 
+std::wstring uiLanguage() {
+    wchar_t buffer[LOCALE_NAME_MAX_LENGTH]{};
+    const int length = GetUserDefaultLocaleName(buffer, LOCALE_NAME_MAX_LENGTH);
+    if (length > 0) return std::wstring(buffer, size_t(length - 1));
+    return L"en-US";
+}
+
 std::wstring configDirectory() {
     wchar_t buffer[MAX_PATH]{};
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);

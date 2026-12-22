@@ -1,5 +1,7 @@
 #include "Renderer.h"
 
+#include "gfx/PainterD2D.h"
+
 #include <d2d1helper.h>
 #include <dxgi1_3.h>
 #include <dxgi1_6.h>
@@ -328,13 +330,13 @@ void Renderer::render(const UiState& state, const VideoFrame& video, float dpi, 
             m_d2d->DrawBitmap(source, dest, 1.0f, D2D1_INTERPOLATION_MODE_LINEAR, nullptr,
                               nullptr);
         } else {
-            ui.drawBackdrop(m_d2d.Get(), state, bounds);
+            ui.drawBackdrop(*painter(), state, gfx::Rect{0.0f, 0.0f, widthDip, heightDip});
         }
     });
 
     m_d2d->SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
     drawLayer(m_uiSwap.Get(), m_format, D2D1_ALPHA_MODE_PREMULTIPLIED, true, [&] {
-        ui.draw(m_d2d.Get(), state, bounds);
+        ui.draw(*painter(), state, gfx::Rect{0.0f, 0.0f, widthDip, heightDip});
     });
 
     m_videoSwap->Present(0, 0);
@@ -342,8 +344,21 @@ void Renderer::render(const UiState& state, const VideoFrame& video, float dpi, 
     m_compDevice->Commit();
 }
 
+// The UI draws through gfx::Painter; on Windows that is the Direct2D backend.
+// Rebuilt only if the device context underneath changes.
+gfx::Painter* Renderer::painter() {
+    if (!m_d2d || !m_dwrite) return nullptr;
+    if (!m_painter || m_painterContext != m_d2d.Get()) {
+        m_painter = gfx::createPainterD2D(m_d2d.Get(), m_dwrite.Get());
+        m_painterContext = m_d2d.Get();
+    }
+    return m_painter.get();
+}
+
 void Renderer::shutdown() {
     m_ok = false;
+    m_painter.reset();
+    m_painterContext = nullptr;
     m_gpuBitmap.Reset();
     m_gpuSource = nullptr;
     m_videoBitmap.Reset();

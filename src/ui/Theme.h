@@ -1,6 +1,6 @@
 #pragma once
 
-#include <d2d1.h>
+#include "gfx/Painter.h"
 
 namespace theme {
 
@@ -8,9 +8,7 @@ namespace theme {
 // Color helpers
 // ---------------------------------------------------------------------------
 
-inline D2D1_COLOR_F rgb(unsigned c, float a = 1.0f) {
-    return D2D1::ColorF(c, a);
-}
+inline gfx::Color rgb(unsigned c, float a = 1.0f) { return gfx::Color::rgb(c, a); }
 
 // ---------------------------------------------------------------------------
 // Accent pairs (shared between the main window and the
@@ -66,13 +64,13 @@ constexpr float kTrackAlpha = 0.14f;
 constexpr float kOverlayAlpha = 0.45f;
 constexpr float kScrimAlpha = 0.80f;
 
-inline D2D1_COLOR_F border(float a = kBorderAlpha) { return rgb(0xFFFFFF, a); }
-inline D2D1_COLOR_F divider(float a = kDividerAlpha) { return rgb(0xFFFFFF, a); }
-inline D2D1_COLOR_F track(float a = kTrackAlpha) { return rgb(0xFFFFFF, a); }
-inline D2D1_COLOR_F overlay(float a = kOverlayAlpha) { return rgb(0x000000, a); }
-inline D2D1_COLOR_F scrim(float a = kScrimAlpha) { return rgb(0x000000, a); }
+inline gfx::Color border(float a = kBorderAlpha) { return rgb(0xFFFFFF, a); }
+inline gfx::Color divider(float a = kDividerAlpha) { return rgb(0xFFFFFF, a); }
+inline gfx::Color track(float a = kTrackAlpha) { return rgb(0xFFFFFF, a); }
+inline gfx::Color overlay(float a = kOverlayAlpha) { return rgb(0x000000, a); }
+inline gfx::Color scrim(float a = kScrimAlpha) { return rgb(0x000000, a); }
 // Hover fill: base hover alpha plus an optional extra emphasis.
-inline D2D1_COLOR_F hoverFill(float extra = 0.0f) {
+inline gfx::Color hoverFill(float extra = 0.0f) {
     return rgb(0xFFFFFF, kHoverAlpha + extra);
 }
 

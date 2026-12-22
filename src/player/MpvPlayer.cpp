@@ -1,4 +1,5 @@
 #include "MpvPlayer.h"
+#include "core/Strings.h"
 
 #ifdef ZURA_WITH_MPV
 
@@ -819,7 +820,7 @@ MediaInfo MpvPlayer::mediaInfo() const {
 }
 
 std::wstring MpvPlayer::backendName() const {
-    return L"libmpv · D3D11 零拷贝 · d3d11va";
+    return tr(Str::Backend_MpvD3D11);
 }
 
 void MpvPlayer::setOutputFormat(int dxgiFormat) {    const DXGI_FORMAT format = DXGI_FORMAT(dxgiFormat);

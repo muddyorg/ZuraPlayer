@@ -155,7 +155,7 @@ private:
     static bool isSubtitleFile(const std::wstring& path);
     static bool isVideoFile(const std::wstring& path);
 
-    D2D1_POINT_2F toDip(int x, int y) const;
+    gfx::Point toDip(int x, int y) const;
 
     HINSTANCE m_instance{};
     HWND m_hwnd{};
@@ -165,7 +165,7 @@ private:
 
     float m_dpi = 96.0f;
     UiState m_state;
-    D2D1_POINT_2F m_mouseDip{};
+    gfx::Point m_mouseDip{};
     int m_lastMouseX = INT_MIN;
     int m_lastMouseY = INT_MIN;
 

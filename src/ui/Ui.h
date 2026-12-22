@@ -1,15 +1,33 @@
 #pragma once
 
-#include <windows.h>
-#include <d2d1_1.h>
-#include <dwrite.h>
-#include <wrl/client.h>
+#include <memory>
+
+#include "gfx/Painter.h"
 
 #include <string>
 #include <utility>
 #include <vector>
 
-using Microsoft::WRL::ComPtr;
+// Tiny geometry helpers so the layout code can build shapes inline instead of
+// spelling out an aggregate initialiser at every call site. Backend-neutral.
+namespace ui {
+
+inline gfx::Rect RectF(float left, float top, float right, float bottom) {
+    return gfx::Rect{left, top, right, bottom};
+}
+
+inline gfx::RoundedRect RoundedRect(const gfx::Rect& rect, float radiusX, float radiusY) {
+    return gfx::RoundedRect{rect, radiusX, radiusY};
+}
+
+inline gfx::Ellipse Ellipse(gfx::Point center, float radiusX, float radiusY) {
+    return gfx::Ellipse{center, radiusX, radiusY};
+}
+
+inline gfx::Point Point2F(float x, float y) { return gfx::Point{x, y}; }
+
+}  // namespace ui
+
 
 enum class SettingsAction {
     None,
@@ -288,13 +306,13 @@ enum class TitleButton {
 // sync with what the user actually sees.
 class Ui {
 public:
-    void init(IDWriteFactory* dwrite);
+    void init(gfx::Painter& painter);
 
     // Video layer: opaque backdrop, wordmark and title.
-    void drawBackdrop(ID2D1DeviceContext* ctx, const UiState& s, D2D1_RECT_F bounds);
+    void drawBackdrop(gfx::Painter& p, const UiState& s, gfx::Rect bounds);
 
     // UI layer: translucent control bar drawn over the video layer.
-    void draw(ID2D1DeviceContext* ctx, const UiState& s, D2D1_RECT_F bounds);
+    void draw(gfx::Painter& p, const UiState& s, gfx::Rect bounds);
 
     [[nodiscard]] Hit hitTest(float x, float y) const;
     [[nodiscard]] float timelineRatio(float x) const;
@@ -311,7 +329,7 @@ public:
     [[nodiscard]] SettingsAction settingsHit(float x, float y) const;
     [[nodiscard]] bool settingsContains(float x, float y) const;
     // Rect of a settings row's value control, used to anchor its dropdown.
-    [[nodiscard]] D2D1_RECT_F settingsControlRect(SettingsAction action) const;
+    [[nodiscard]] gfx::Rect settingsControlRect(SettingsAction action) const;
 
     [[nodiscard]] MenuAction menuHit(float x, float y) const;
     [[nodiscard]] bool menuContains(float x, float y) const;
@@ -325,64 +343,63 @@ public:
     [[nodiscard]] bool playlistContains(float x, float y) const;
 
 private:
-    void layout(const UiState& s, D2D1_RECT_F bounds);
-    void drawBar(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawPlaylist(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawTitleBar(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawSettings(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawMenu(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawContextMenu(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawInfo(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawTooltip(ID2D1DeviceContext* ctx, const UiState& s);
-    void drawToast(ID2D1DeviceContext* ctx, const UiState& s);
-
-    ComPtr<IDWriteFactory> m_dwrite;
-    ComPtr<IDWriteTextFormat> m_fmtBody;
-    ComPtr<IDWriteTextFormat> m_fmtSmall;
-    ComPtr<IDWriteTextFormat> m_fmtIcon;
-    ComPtr<IDWriteTextFormat> m_fmtIconSmall;
-    ComPtr<IDWriteTextFormat> m_fmtTitle;
-    ComPtr<IDWriteTextFormat> m_fmtBrand;
-    ComPtr<IDWriteTextFormat> m_fmtHero;
-    ComPtr<IDWriteTextFormat> m_fmtHint;
-    ComPtr<IDWriteTextFormat> m_fmtHeader;
-    ComPtr<IDWriteTextFormat> m_fmtRight;
+    void layout(const UiState& s, gfx::Rect bounds);
+    void drawBar(gfx::Painter& p, const UiState& s);
+    void drawPlaylist(gfx::Painter& p, const UiState& s);
+    void drawTitleBar(gfx::Painter& p, const UiState& s);
+    void drawSettings(gfx::Painter& p, const UiState& s);
+    void drawMenu(gfx::Painter& p, const UiState& s);
+    void drawContextMenu(gfx::Painter& p, const UiState& s);
+    void drawInfo(gfx::Painter& p, const UiState& s);
+    void drawTooltip(gfx::Painter& p, const UiState& s);
+    void drawToast(gfx::Painter& p, const UiState& s);
+    gfx::Painter* m_painter = nullptr;
+    std::unique_ptr<gfx::TextFormat> m_fmtBody;
+    std::unique_ptr<gfx::TextFormat> m_fmtSmall;
+    std::unique_ptr<gfx::TextFormat> m_fmtIcon;
+    std::unique_ptr<gfx::TextFormat> m_fmtIconSmall;
+    std::unique_ptr<gfx::TextFormat> m_fmtTitle;
+    std::unique_ptr<gfx::TextFormat> m_fmtBrand;
+    std::unique_ptr<gfx::TextFormat> m_fmtHero;
+    std::unique_ptr<gfx::TextFormat> m_fmtHint;
+    std::unique_ptr<gfx::TextFormat> m_fmtHeader;
+    std::unique_ptr<gfx::TextFormat> m_fmtRight;
 
     // Cached layout in DIPs.
-    D2D1_RECT_F m_bounds{};
-    D2D1_RECT_F m_playRect{};
-    D2D1_RECT_F m_prevRect{};
-    D2D1_RECT_F m_backRect{};
-    D2D1_RECT_F m_fwdRect{};
-    D2D1_RECT_F m_nextRect{};
-    D2D1_RECT_F m_stopRect{};
-    D2D1_RECT_F m_timelineRect{};
-    D2D1_RECT_F m_volumeRect{};
-    D2D1_RECT_F m_muteRect{};
-    D2D1_RECT_F m_fullRect{};
-    D2D1_RECT_F m_playlistButtonRect{};
-    D2D1_RECT_F m_playlistPanelRect{};
-    D2D1_RECT_F m_titleMinRect{};
-    D2D1_RECT_F m_titleMaxRect{};
-    D2D1_RECT_F m_titleCloseRect{};
-    D2D1_RECT_F m_settingsButtonRect{};
+    gfx::Rect m_bounds{};
+    gfx::Rect m_playRect{};
+    gfx::Rect m_prevRect{};
+    gfx::Rect m_backRect{};
+    gfx::Rect m_fwdRect{};
+    gfx::Rect m_nextRect{};
+    gfx::Rect m_stopRect{};
+    gfx::Rect m_timelineRect{};
+    gfx::Rect m_volumeRect{};
+    gfx::Rect m_muteRect{};
+    gfx::Rect m_fullRect{};
+    gfx::Rect m_playlistButtonRect{};
+    gfx::Rect m_playlistPanelRect{};
+    gfx::Rect m_titleMinRect{};
+    gfx::Rect m_titleMaxRect{};
+    gfx::Rect m_titleCloseRect{};
+    gfx::Rect m_settingsButtonRect{};
 
-    D2D1_RECT_F m_settingsRect{};
-    D2D1_RECT_F m_settingsClose{};
-    D2D1_RECT_F m_settingsFontDown{};
-    D2D1_RECT_F m_settingsFontUp{};
-    D2D1_RECT_F m_settingsFontFamily{};
-    D2D1_RECT_F m_settingsColor{};
-    D2D1_RECT_F m_settingsBackground{};
-    D2D1_RECT_F m_settingsBorder{};
-    D2D1_RECT_F m_settingsResume{};
-    D2D1_RECT_F m_settingsHdr{};
-    D2D1_RECT_F m_settingsAssociation{};
-    D2D1_RECT_F m_settingsDecoder{};
-    D2D1_RECT_F m_settingsAudioDevice{};
-    D2D1_RECT_F m_settingsAudioTrack{};
-    D2D1_RECT_F m_settingsSubtitleTrack{};
-    D2D1_RECT_F m_settingsChannel{};
+    gfx::Rect m_settingsRect{};
+    gfx::Rect m_settingsClose{};
+    gfx::Rect m_settingsFontDown{};
+    gfx::Rect m_settingsFontUp{};
+    gfx::Rect m_settingsFontFamily{};
+    gfx::Rect m_settingsColor{};
+    gfx::Rect m_settingsBackground{};
+    gfx::Rect m_settingsBorder{};
+    gfx::Rect m_settingsResume{};
+    gfx::Rect m_settingsHdr{};
+    gfx::Rect m_settingsAssociation{};
+    gfx::Rect m_settingsDecoder{};
+    gfx::Rect m_settingsAudioDevice{};
+    gfx::Rect m_settingsAudioTrack{};
+    gfx::Rect m_settingsSubtitleTrack{};
+    gfx::Rect m_settingsChannel{};
 
     float m_barTop = 0.0f;
     float m_centerY = 0.0f;
@@ -400,21 +417,21 @@ private:
     float m_titleBarHeight = 0.0f;
     float m_settingsAlpha = 0.0f;
 
-    D2D1_RECT_F m_menuRect{};
-    D2D1_RECT_F m_menuPlay{};
-    D2D1_RECT_F m_menuMoveUp{};
-    D2D1_RECT_F m_menuMoveDown{};
-    D2D1_RECT_F m_menuRemove{};
-    D2D1_RECT_F m_menuSelectAll{};
-    D2D1_RECT_F m_menuClearSelection{};
-    D2D1_RECT_F m_menuReveal{};
-    D2D1_RECT_F m_menuClearAll{};
+    gfx::Rect m_menuRect{};
+    gfx::Rect m_menuPlay{};
+    gfx::Rect m_menuMoveUp{};
+    gfx::Rect m_menuMoveDown{};
+    gfx::Rect m_menuRemove{};
+    gfx::Rect m_menuSelectAll{};
+    gfx::Rect m_menuClearSelection{};
+    gfx::Rect m_menuReveal{};
+    gfx::Rect m_menuClearAll{};
 
     // One panel of the context menu, as laid out during the last draw. Items
     // are the clickable rows in the same order as the item list.
     struct ContextLevel {
-        D2D1_RECT_F rect{};
-        std::vector<D2D1_RECT_F> items;
+        gfx::Rect rect{};
+        std::vector<gfx::Rect> items;
     };
     std::vector<ContextLevel> m_contextLevels;
 

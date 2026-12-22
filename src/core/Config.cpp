@@ -151,6 +151,13 @@ void Config::load() {
             accent = std::clamp(std::atoi(value.c_str()), 0, 7);
         } else if (key == "hwdec") {
             hardwareDecoding = std::clamp(std::atoi(value.c_str()), 0, 2);
+        } else if (key == "language") {
+            // Tags only ("auto"/"zh-CN"/"en-US"/"ja-JP"). Validation happens in
+            // App::run, where an unknown or legacy value (an early dev build
+            // wrote 0/1/2) falls back to "auto", so no mapping table is needed
+            // here -- and adding a language never means touching this file.
+            const std::wstring tag = fromUtf8(value);
+            language = tag.empty() ? L"auto" : tag;
         } else if (key == "audio_device") {
             audioDevice = fromUtf8(value);
         }
@@ -181,6 +188,7 @@ void Config::save() {
     output << "show_title=" << (showTitleBar ? 1 : 0) << "\n";
     output << "accent=" << accent << "\n";
     output << "hwdec=" << hardwareDecoding << "\n";
+    output << "language=" << toUtf8(language) << "\n";
     output << "audio_device=" << toUtf8(audioDevice) << "\n";
 
     // Keep the store bounded.
@@ -239,6 +247,7 @@ void Config::resetDefaults() {
     showTitleBar = true;
     accent = 0;
     hardwareDecoding = 0;
+    language = L"auto";
     audioDevice.clear();
 
     m_resume.clear();

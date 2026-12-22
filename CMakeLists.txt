@@ -32,6 +32,11 @@ set(ZURA_CORE_SOURCES
     src/core/Config.cpp
     src/core/MediaProbe.cpp
     src/core/Series.cpp
+    src/core/Strings.cpp
+    src/core/Strings.h
+    src/core/Strings.zh.def
+    src/core/Strings.en.def
+    src/core/Strings.ja.def
     src/player/NullPlayer.cpp
 )
 

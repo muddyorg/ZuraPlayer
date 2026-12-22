@@ -1,6 +1,7 @@
 #pragma once
 
 #include "IPlayer.h"
+#include "core/Strings.h"
 #include <windows.h>
 
 // A dependency-free backend used when libmpv is unavailable. It simulates a
@@ -23,7 +24,7 @@ public:
     void tick() override;
     PlayerSnapshot snapshot() const override;
     std::wstring backendName() const override {
-        return L"NullPlayer（模拟时间轴，无解码）";
+        return tr(Str::Backend_Null);
     }
 
 private:

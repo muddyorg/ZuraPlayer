@@ -46,6 +46,8 @@ public:
     int accent = 0;
     // 0 = auto (hardware first), 1 = force D3D11VA, 2 = software.
     int hardwareDecoding = 0;
+    // UI language tag: "auto" (follow the OS) or a pack tag ("zh-CN"/"en-US"/"ja-JP").
+    std::wstring language = L"auto";
     // mpv audio-device handle; empty means the backend default.
     std::wstring audioDevice;
 

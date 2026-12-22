@@ -21,6 +21,7 @@
 #include "player/PlayerFactory.h"
 
 #include "core/FileAssoc.h"
+#include "core/Strings.h"
 #include "core/DragSource.h"
 #include "core/Series.h"
 #include "ui/Theme.h"
@@ -179,8 +180,11 @@ bool App::init(HINSTANCE instance, int showCommand,
         return false;
     }
 
-    m_ui.init(m_renderer.dwrite());
+    m_ui.init(*m_renderer.painter());
     m_config.load();
+    // Resolve the UI language before any text is created.
+    if (!isValidLanguageTag(m_config.language)) m_config.language = L"auto";
+    setLanguageByTag(m_config.language);
     m_config.associationRegistered = areFileAssociationsRegistered();
     m_playlistOpen = m_config.playlistOpen;
     m_dockTarget = float(m_config.dockWidth);
@@ -409,9 +413,9 @@ void App::updateFrame(float dt) {
             if (track.selected) m_state.subtitleTrackLabel = track.title;
         }
     }
-    if (m_state.audioTrackLabel.empty()) m_state.audioTrackLabel = L"无";
-    if (!m_subtitlesVisible) m_state.subtitleTrackLabel = L"关闭";
-    if (m_state.subtitleTrackLabel.empty()) m_state.subtitleTrackLabel = L"关闭";
+    if (m_state.audioTrackLabel.empty()) m_state.audioTrackLabel = tr(Str::Value_None);
+    if (!m_subtitlesVisible) m_state.subtitleTrackLabel = tr(Str::Value_Off);
+    if (m_state.subtitleTrackLabel.empty()) m_state.subtitleTrackLabel = tr(Str::Value_Off);
 
     m_state.playlist.clear();
     m_state.playlist.reserve(m_playlist.size());
@@ -651,9 +655,9 @@ void App::onResize(UINT width, UINT height) {
     }
 }
 
-D2D1_POINT_2F App::toDip(int x, int y) const {
+gfx::Point App::toDip(int x, int y) const {
     const float scale = 96.0f / m_dpi;
-    return D2D1::Point2F(float(x) * scale, float(y) * scale);
+    return gfx::Point{float(x) * scale, float(y) * scale};
 }
 
 void App::onMouseMove(int x, int y) {
@@ -1064,7 +1068,7 @@ void App::toggleMute() {
     if (!m_player) return;
     const bool muted = !m_player->snapshot().muted;
     m_player->setMuted(muted);
-    showToast(muted ? L"静音" : L"取消静音");
+    showToast(muted ? tr(Str::Mute) : tr(Str::Unmute));
 }
 
 void App::closeMedia() {
@@ -1103,7 +1107,7 @@ void App::cycleSpeed(int direction) {
     m_player->setSpeed(speeds[index]);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, L"速度 %.2fx", speeds[index]);
+    swprintf_s(buffer, 32, tr(Str::Format_Speed), speeds[index]);
     showToast(buffer);
 }
 
@@ -1143,12 +1147,12 @@ std::wstring App::screenshotPath() const {
 
 void App::takeScreenshot() {
     if (!m_player || !m_state.hasMedia) {
-        showToast(L"当前没有可截图的画面");
+        showToast(tr(Str::Toast_NoFrame));
         return;
     }
 
     const std::wstring path = screenshotPath();
-    showToast(m_player->screenshot(path) ? L"已保存截图" : L"截图失败");
+    showToast(m_player->screenshot(path) ? tr(Str::Toast_ScreenshotSaved) : tr(Str::Toast_ScreenshotFailed));
 }
 
 void App::adjustSubtitleDelay(double delta) {
@@ -1158,7 +1162,7 @@ void App::adjustSubtitleDelay(double delta) {
     m_player->setSubtitleDelay(m_subtitleDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"字幕延迟 %+.1f 秒", m_subtitleDelay);
+    swprintf_s(buffer, 64, tr(Str::Format_SubtitleDelay), m_subtitleDelay);
     showToast(buffer);
 }
 
@@ -1169,7 +1173,7 @@ void App::adjustAudioDelay(double delta) {
     m_player->setAudioDelay(m_audioDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"音轨延迟 %+.1f 秒", m_audioDelay);
+    swprintf_s(buffer, 64, tr(Str::Format_AudioDelay), m_audioDelay);
     showToast(buffer);
 }
 
@@ -1180,7 +1184,7 @@ void App::resetDelays() {
     m_audioDelay = 0.0;
     m_player->setSubtitleDelay(0.0);
     m_player->setAudioDelay(0.0);
-    showToast(L"字幕 / 音轨延迟已重置");
+    showToast(tr(Str::Toast_DelaysReset));
 }
 
 // Favorites and recent files are small, newest-first lists stored in Config.
@@ -1190,7 +1194,7 @@ void App::addFavorite(const std::wstring& path) {
 
     for (const auto& existing : m_config.favorites) {
         if (lstrcmpiW(existing.c_str(), path.c_str()) == 0) {
-            showToast(L"已经在收藏中");
+            showToast(tr(Str::Toast_AlreadyFavorite));
             return;
         }
     }
@@ -1198,7 +1202,7 @@ void App::addFavorite(const std::wstring& path) {
     m_config.favorites.insert(m_config.favorites.begin(), path);
     if (m_config.favorites.size() > 20) m_config.favorites.resize(20);
     m_config.save();
-    showToast(L"已收藏：" + baseName(path));
+    showToast(tr(Str::Toast_FavoritedPrefix) + baseName(path));
 }
 
 void App::pushRecent(const std::wstring& path) {
@@ -1222,7 +1226,7 @@ void App::openRecentIndex(int index) {
     const std::wstring path = m_config.recent[size_t(index)];
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
-        showToast(L"文件已不存在");
+        showToast(tr(Str::Toast_FileMissing));
         return;
     }
     openSingleOrSeries(path);
@@ -1234,7 +1238,7 @@ void App::openFavoriteIndex(int index) {
     const std::wstring path = m_config.favorites[size_t(index)];
     std::error_code ec;
     if (!std::filesystem::is_regular_file(path, ec)) {
-        showToast(L"文件已不存在");
+        showToast(tr(Str::Toast_FileMissing));
         return;
     }
     openSingleOrSeries(path);
@@ -1244,7 +1248,7 @@ void App::openFavoriteIndex(int index) {
 // with no data are simply omitted so the card never shows empty values.
 void App::openMediaInfo() {
     if (!m_player || !m_state.hasMedia || m_currentPath.empty()) {
-        showToast(L"当前没有打开文件");
+        showToast(tr(Str::Toast_NoFile));
         return;
     }
 
@@ -1255,58 +1259,58 @@ void App::openMediaInfo() {
         m_infoRows.emplace_back(label, value);
     };
 
-    row(L"文件", baseName(m_currentPath));
-    row(L"路径", m_currentPath);
+    row(tr(Str::Menu_File), baseName(m_currentPath));
+    row(tr(Str::Field_Path), m_currentPath);
 
     if (info.width > 0 && info.height > 0) {
         wchar_t buffer[64]{};
         swprintf_s(buffer, 64, L"%d × %d", info.width, info.height);
-        row(L"分辨率", buffer);
+        row(tr(Str::Field_Resolution), buffer);
     }
     if (info.fps > 0.0) {
         wchar_t buffer[64]{};
         swprintf_s(buffer, 64, L"%.3f fps", info.fps);
-        row(L"帧率", buffer);
+        row(tr(Str::Field_Fps), buffer);
     }
     const double duration = info.duration > 0.0 ? info.duration : m_state.duration;
-    if (duration > 0.0) row(L"时长", formatDuration(duration));
-    if (!info.videoCodec.empty()) row(L"视频编码", info.videoCodec);
-    if (!info.audioCodec.empty()) row(L"音频编码", info.audioCodec);
-    if (!info.container.empty()) row(L"容器", info.container);
+    if (duration > 0.0) row(tr(Str::Field_Duration), formatDuration(duration));
+    if (!info.videoCodec.empty()) row(tr(Str::Field_VideoCodec), info.videoCodec);
+    if (!info.audioCodec.empty()) row(tr(Str::Field_AudioCodec), info.audioCodec);
+    if (!info.container.empty()) row(tr(Str::Field_Container), info.container);
     if (info.bitrateKbps > 0.0) {
         wchar_t buffer[64]{};
         swprintf_s(buffer, 64, L"%.0f kbps", info.bitrateKbps);
-        row(L"总码率", buffer);
+        row(tr(Str::Field_Bitrate), buffer);
     }
-    if (info.fileSize > 0) row(L"文件大小", formatSize(info.fileSize));
+    if (info.fileSize > 0) row(tr(Str::Field_FileSize), formatSize(info.fileSize));
 
-    row(L"解码器", m_state.decoder.empty() ? L"—" : m_state.decoder);
+    row(tr(Str::Field_Decoder), m_state.decoder.empty() ? L"—" : m_state.decoder);
     {
-        static const wchar_t* const kDecodePrefs[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
-                                                      L"软件解码"};
-        row(L"解码方式", kDecodePrefs[std::clamp(m_hwdecIndex, 0, 2)]);
+        const wchar_t* const kDecodePrefs[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+                                                      tr(Str::DecoderSoftware)};
+        row(tr(Str::Menu_Decoder), kDecodePrefs[std::clamp(m_hwdecIndex, 0, 2)]);
     }
-    row(L"进度", formatDuration(m_state.position) + L" / " + formatDuration(duration));
-    row(L"字幕延迟", std::to_wstring(int(m_subtitleDelay * 1000.0)) + L" ms");
-    row(L"音轨延迟", std::to_wstring(int(m_audioDelay * 1000.0)) + L" ms");
+    row(tr(Str::Field_Progress), formatDuration(m_state.position) + L" / " + formatDuration(duration));
+    row(tr(Str::Menu_SubtitleDelay), std::to_wstring(int(m_subtitleDelay * 1000.0)) + L" ms");
+    row(tr(Str::Menu_AudioDelay), std::to_wstring(int(m_audioDelay * 1000.0)) + L" ms");
 
-    m_infoTitle = L"属性";
-    m_infoHint = L"按 Esc 或点击任意位置关闭";
+    m_infoTitle = tr(Str::Menu_Properties);
+    m_infoHint = tr(Str::About_Hint);
     m_infoOpen = true;
     m_idle = 0.0f;
 }
 
 void App::openAbout() {
     m_infoRows.clear();
-    m_infoTitle = L"关于 ZuraPlayer";
-    m_infoRows.emplace_back(L"版本", L"0.5.0");
-    m_infoRows.emplace_back(L"窗口", L"原生 Win32 · Per-Monitor V2 DPI");
-    m_infoRows.emplace_back(L"合成", L"DirectComposition 双 swapchain");
-    m_infoRows.emplace_back(L"渲染", L"D3D11 + Direct2D / DirectWrite");
+    m_infoTitle = tr(Str::About_Title);
+    m_infoRows.emplace_back(tr(Str::Field_Version), L"0.5.0");
+    m_infoRows.emplace_back(tr(Str::Menu_Window), tr(Str::About_RendererWin32));
+    m_infoRows.emplace_back(tr(Str::Composition), tr(Str::Renderer_Composition));
+    m_infoRows.emplace_back(tr(Str::Field_Renderer), L"D3D11 + Direct2D / DirectWrite");
     m_infoRows.emplace_back(
-        L"播放", m_player ? m_player->backendName() : L"无播放后端");
-    m_infoRows.emplace_back(L"项目", L"对标 PotPlayer 的原生 Windows 播放器");
-    m_infoHint = L"Enter 全屏 · F5 选项 · F6 列表 · Ctrl+F1 属性 · Esc 关闭";
+        tr(Str::Play), m_player ? m_player->backendName() : tr(Str::Toast_NoBackend));
+    m_infoRows.emplace_back(tr(Str::Field_Item), tr(Str::About_Tagline));
+    m_infoHint = tr(Str::Format_ShortcutsHint);
     m_infoOpen = true;
     m_idle = 0.0f;
 }
@@ -1317,14 +1321,14 @@ void App::toggleControlBar() {
     m_showControlBar = !m_showControlBar;
     m_config.showControlBar = m_showControlBar;
     m_config.save();
-    showToast(m_showControlBar ? L"控制栏：显示" : L"控制栏：隐藏");
+    showToast(m_showControlBar ? tr(Str::ControlBarShow) : tr(Str::ControlBarHide));
 }
 
 void App::toggleTitleBar() {
     m_showTitleBar = !m_showTitleBar;
     m_config.showTitleBar = m_showTitleBar;
     m_config.save();
-    showToast(m_showTitleBar ? L"标题栏：显示" : L"标题栏：隐藏");
+    showToast(m_showTitleBar ? tr(Str::TitleBarShow) : tr(Str::TitleBarHide));
 }
 
 void App::setAccentIndex(int index) {
@@ -1332,7 +1336,7 @@ void App::setAccentIndex(int index) {
     m_config.accent = m_accentIndex;
     m_config.save();
 
-    showToast(std::wstring(L"主题色：") + kAccentNames[m_accentIndex]);
+    showToast(std::wstring(tr(Str::Settings_AccentPrefix)) + kAccentNames[m_accentIndex]);
 }
 
 void App::resetLayout() {
@@ -1346,7 +1350,7 @@ void App::resetLayout() {
     m_config.showControlBar = true;
     m_config.showTitleBar = true;
     m_config.save();
-    showToast(L"界面布局已重置");
+    showToast(tr(Str::Toast_LayoutReset));
 }
 
 // Nine-cell placement: id 0..8 = row-major (top-left, top, top-right, ...).
@@ -1404,7 +1408,7 @@ void App::moveToMonitor(int index) {
     }
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"已移动到显示器 %d", entry.systemNo);
+    swprintf_s(buffer, 64, tr(Str::Toast_MovedToDisplay), entry.systemNo);
     showToast(buffer);
 }
 
@@ -1437,7 +1441,7 @@ void App::toggleFullscreenPlus() {
 void App::stepFrame() {
     if (!m_player || !m_state.hasMedia) return;
     m_player->stepFrame();
-    showToast(L"单帧步进");
+    showToast(tr(Str::Menu_StepFrame));
 }
 
 void App::setRotation(int degrees) {
@@ -1445,7 +1449,7 @@ void App::setRotation(int degrees) {
     if (m_player) m_player->setRotation(m_rotation);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, L"旋转 %d°", m_rotation);
+    swprintf_s(buffer, 32, tr(Str::Format_Rotation), m_rotation);
     showToast(buffer);
 }
 
@@ -1458,16 +1462,16 @@ void App::toggleFlip(bool horizontal) {
     if (m_player) m_player->setVideoFlip(m_flipH, m_flipV);
 
     if (horizontal) {
-        showToast(m_flipH ? L"水平翻转：开" : L"水平翻转：关");
+        showToast(m_flipH ? tr(Str::FlipHorizontalOn) : tr(Str::FlipHorizontalOff));
     } else {
-        showToast(m_flipV ? L"垂直翻转：开" : L"垂直翻转：关");
+        showToast(m_flipV ? tr(Str::FlipVerticalOn) : tr(Str::FlipVerticalOff));
     }
 }
 
 void App::toggleDeinterlace() {
     m_deinterlace = !m_deinterlace;
     if (m_player) m_player->setDeinterlace(m_deinterlace);
-    showToast(m_deinterlace ? L"去隔行：开" : L"去隔行：关");
+    showToast(m_deinterlace ? tr(Str::DeinterlaceOn) : tr(Str::DeinterlaceOff));
 }
 
 // Picture controls are applied in place (no restart). The backend is expected
@@ -1485,16 +1489,16 @@ void App::adjustEqualizer(int property, int delta) {
                                     m_equalizer[3]);
     }
 
-    static const wchar_t* const kNames[] = {L"亮度", L"对比度", L"饱和度", L"伽马"};
+    const wchar_t* const kNames[] = {tr(Str::Picture_Brightness), tr(Str::Picture_Contrast), tr(Str::Picture_Saturation), tr(Str::Picture_Gamma)};
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"%s：%d", kNames[property], m_equalizer[property]);
+    swprintf_s(buffer, 64, tr(Str::Format_NameCount), kNames[property], m_equalizer[property]);
     showToast(buffer);
 }
 
 void App::resetEqualizer() {
     for (int& value : m_equalizer) value = 0;
     if (m_player) m_player->setVideoEqualizer(0, 0, 0, 0);
-    showToast(L"画面调节已复位");
+    showToast(tr(Str::Toast_PictureReset));
 }
 
 void App::setAudioChannelMode(int mode) {
@@ -1503,19 +1507,19 @@ void App::setAudioChannelMode(int mode) {
         m_player->setAudioChannelMode(AudioChannelMode(m_audioChannels));
     }
 
-    static const wchar_t* const kLabels[] = {L"立体声", L"仅左声道", L"仅右声道"};
-    showToast(std::wstring(L"声道：") + kLabels[m_audioChannels]);
+    const wchar_t* const kLabels[] = {tr(Str::Channel_Stereo), tr(Str::Channel_Left), tr(Str::Channel_Right)};
+    showToast(std::wstring(tr(Str::Settings_ChannelPrefix)) + kLabels[m_audioChannels]);
 }
 
 void App::toggleVideoFilter(int which) {
     if (which == 0) {
         m_sharpen = !m_sharpen;
         if (m_player) m_player->setVideoFilter(VideoFilter::Sharpen, m_sharpen);
-        showToast(m_sharpen ? L"锐化：开" : L"锐化：关");
+        showToast(m_sharpen ? tr(Str::SharpenOn) : tr(Str::SharpenOff));
     } else {
         m_denoise = !m_denoise;
         if (m_player) m_player->setVideoFilter(VideoFilter::Denoise, m_denoise);
-        showToast(m_denoise ? L"降噪：开" : L"降噪：关");
+        showToast(m_denoise ? tr(Str::DenoiseOn) : tr(Str::DenoiseOff));
     }
 }
 
@@ -1524,7 +1528,7 @@ void App::toggleVideoFilter(int which) {
 void App::setHardwareDecode(int index) {
     index = std::clamp(index, 0, 2);
     if (index == m_hwdecIndex) {
-        showToast(L"已经是当前解码方式");
+        showToast(tr(Str::Toast_SameDecoder));
         return;
     }
 
@@ -1537,9 +1541,9 @@ void App::setHardwareDecode(int index) {
         reloadForDecoderChange();
     }
 
-    static const wchar_t* const kLabels[] = {L"解码方式：自动（优先硬件）",
-                                             L"解码方式：D3D11VA 硬解",
-                                             L"解码方式：软件解码（CPU）"};
+    const wchar_t* const kLabels[] = {tr(Str::Decoder_AutoParen),
+                                             tr(Str::Decoder_D3D11VAParen),
+                                             tr(Str::Decoder_SoftParen)};
     showToast(kLabels[m_hwdecIndex]);
 }
 
@@ -1566,14 +1570,14 @@ void App::selectAudioDevice(int index) {
     m_audioDeviceLabel = device.description;
     m_config.audioDevice = device.name;
     m_config.save();
-    showToast(L"音频设备：" + device.description);
+    showToast(tr(Str::Settings_AudioDevicePrefix) + device.description);
 }
 
 // Settings pills behave like combo boxes: clicking one opens the regular
 // context-menu widget right below the pill, reusing all of its navigation and
 // hit testing. Executing an entry updates the value and leaves the panel open.
 void App::openSettingsDropdown(SettingsAction action) {
-    const D2D1_RECT_F anchor = m_ui.settingsControlRect(action);
+    const gfx::Rect anchor = m_ui.settingsControlRect(action);
     m_contextItems.clear();
     m_contextPath.clear();
 
@@ -1590,8 +1594,8 @@ void App::openSettingsDropdown(SettingsAction action) {
 
     switch (action) {
         case SettingsAction::Decoder: {
-            static const wchar_t* const kNames[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
-                                                    L"软件（CPU）"};
+            const wchar_t* const kNames[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+                                                    tr(Str::DecoderSoftwareShort)};
             for (int i = 0; i < 3; ++i) {
                 m_contextItems.push_back(
                     leaf(kNames[i], ContextAction::SetHardwareDecode, m_hwdecIndex == i, i));
@@ -1608,13 +1612,13 @@ void App::openSettingsDropdown(SettingsAction action) {
             }
             if (m_contextItems.empty()) {
                 m_contextItems.push_back(
-                    leaf(L"没有可用的音频设备", ContextAction::None, false, -1, false));
+                    leaf(tr(Str::Toast_NoAudioDevice), ContextAction::None, false, -1, false));
             }
             break;
         }
         case SettingsAction::AudioTrack: {
             m_contextItems.push_back(
-                leaf(L"关闭音轨", ContextAction::SelectAudio, false, -1));
+                leaf(tr(Str::Menu_MuteAudioTrack), ContextAction::SelectAudio, false, -1));
             if (m_player) {
                 for (const auto& track : m_player->audioTracks()) {
                     m_contextItems.push_back(leaf(track.title, ContextAction::SelectAudio,
@@ -1624,7 +1628,7 @@ void App::openSettingsDropdown(SettingsAction action) {
             break;
         }
         case SettingsAction::SubtitleTrack: {
-            m_contextItems.push_back(leaf(L"关闭字幕", ContextAction::SelectSubtitle,
+            m_contextItems.push_back(leaf(tr(Str::Menu_HideSubtitles), ContextAction::SelectSubtitle,
                                           !m_subtitlesVisible, -1));
             if (m_player) {
                 for (const auto& track : m_player->subtitleTracks()) {
@@ -1636,7 +1640,7 @@ void App::openSettingsDropdown(SettingsAction action) {
             break;
         }
         case SettingsAction::Channel: {
-            static const wchar_t* const kNames[] = {L"立体声", L"仅左声道", L"仅右声道"};
+            const wchar_t* const kNames[] = {tr(Str::Channel_Stereo), tr(Str::Channel_Left), tr(Str::Channel_Right)};
             for (int i = 0; i < 3; ++i) {
                 m_contextItems.push_back(leaf(kNames[i], ContextAction::AudioChannel,
                                               m_audioChannels == i, i));
@@ -1691,7 +1695,7 @@ void App::setSubtitleFontSize(int delta) {
     m_config.save();
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"字幕字号：%d", m_config.subtitleFontSize);
+    swprintf_s(buffer, 64, tr(Str::Format_SubtitleSize), m_config.subtitleFontSize);
     showToast(buffer);
 }
 
@@ -1700,7 +1704,7 @@ void App::setSubtitleFont(int index) {
     m_config.subtitleFont = kSubtitleFonts[index];
     applyPlayerSettings();
     m_config.save();
-    showToast(std::wstring(L"字幕字体：") + kSubtitleFonts[index]);
+    showToast(std::wstring(tr(Str::Settings_SubtitleFontPrefix)) + kSubtitleFonts[index]);
 }
 
 void App::setSubtitleDelaySeconds(double seconds) {
@@ -1709,7 +1713,7 @@ void App::setSubtitleDelaySeconds(double seconds) {
     m_player->setSubtitleDelay(m_subtitleDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"字幕延迟 %+.1f 秒", m_subtitleDelay);
+    swprintf_s(buffer, 64, tr(Str::Format_SubtitleDelay), m_subtitleDelay);
     showToast(buffer);
 }
 
@@ -1719,7 +1723,7 @@ void App::setAudioDelaySeconds(double seconds) {
     m_player->setAudioDelay(m_audioDelay);
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"音轨延迟 %+.1f 秒", m_audioDelay);
+    swprintf_s(buffer, 64, tr(Str::Format_AudioDelay), m_audioDelay);
     showToast(buffer);
 }
 
@@ -1740,7 +1744,7 @@ void App::setVolumePercent(double percent) {
     }
 
     wchar_t buffer[64]{};
-    swprintf_s(buffer, 64, L"音量 %.0f%%", percent);
+    swprintf_s(buffer, 64, tr(Str::Format_Volume), percent);
     showToast(buffer);
 }
 
@@ -1773,7 +1777,7 @@ void App::resetAllSettings() {
     }
     m_renderer.setHdrEnabled(false);
     m_config.save();
-    showToast(L"设置已恢复默认");
+    showToast(tr(Str::Toast_SettingsReset));
 }
 
 // Build the PotPlayer-style menu for the current state. The tree is re-created
@@ -1816,8 +1820,8 @@ void App::buildContextMenu(float x, float y) {
     // Open
     std::vector<ContextMenuItem> openItems;
     openItems.push_back(
-        leaf(L"打开文件…", ContextAction::OpenFile, true, false, -1, false, L"F3"));
-    openItems.push_back(leaf(L"打开文件夹…", ContextAction::OpenFolder, true, false, -1,
+        leaf(tr(Str::Menu_OpenFile), ContextAction::OpenFile, true, false, -1, false, L"F3"));
+    openItems.push_back(leaf(tr(Str::Menu_OpenFolder), ContextAction::OpenFolder, true, false, -1,
                              false, L"Ctrl+O"));
 
     std::vector<ContextMenuItem> recentItems;
@@ -1828,27 +1832,27 @@ void App::buildContextMenu(float x, float y) {
                  false, i));
     }
     if (recentItems.empty()) {
-        recentItems.push_back(leaf(L"（空）", ContextAction::None, false));
+        recentItems.push_back(leaf(tr(Str::EmptyPlaceholder), ContextAction::None, false));
     } else {
-        recentItems.push_back(leaf(L"清空最近播放", ContextAction::ClearRecent, true,
+        recentItems.push_back(leaf(tr(Str::Menu_ClearRecent), ContextAction::ClearRecent, true,
                                    false, -1, true));
     }
-    openItems.push_back(node(L"最近播放", std::move(recentItems)));
-    m_contextItems.push_back(node(L"打开", std::move(openItems)));
+    openItems.push_back(node(tr(Str::Recent), std::move(recentItems)));
+    m_contextItems.push_back(node(tr(Str::Command_Open), std::move(openItems)));
 
     // Toolbar visibility
     std::vector<ContextMenuItem> toolbarItems;
-    toolbarItems.push_back(leaf(L"控制栏", ContextAction::ToggleControlBar, true,
+    toolbarItems.push_back(leaf(tr(Str::Chrome_ControlBar), ContextAction::ToggleControlBar, true,
                                 m_showControlBar, -1, false, L"F7"));
     toolbarItems.push_back(
-        leaf(L"标题栏", ContextAction::ToggleTitleBar, true, m_showTitleBar));
-    toolbarItems.push_back(leaf(L"播放列表", ContextAction::TogglePlaylist, true,
+        leaf(tr(Str::Chrome_TitleBar), ContextAction::ToggleTitleBar, true, m_showTitleBar));
+    toolbarItems.push_back(leaf(tr(Str::Playlist_Title), ContextAction::TogglePlaylist, true,
                                 m_playlistOpen, -1, true, L"L"));
-    m_contextItems.push_back(node(L"工具栏", std::move(toolbarItems)));
+    m_contextItems.push_back(node(tr(Str::Chrome_Toolbar), std::move(toolbarItems)));
 
     // Favorites
     std::vector<ContextMenuItem> favoriteItems;
-    favoriteItems.push_back(leaf(L"收藏当前文件", ContextAction::AddFavorite,
+    favoriteItems.push_back(leaf(tr(Str::Menu_AddFavorite), ContextAction::AddFavorite,
                                  hasMedia && !m_currentPath.empty(), false, -1, false,
                                  L"Ctrl+D"));
     for (int i = 0; i < int(m_config.favorites.size()); ++i) {
@@ -1858,63 +1862,63 @@ void App::buildContextMenu(float x, float y) {
     }
     if (!m_config.favorites.empty()) {
         favoriteItems.push_back(
-            leaf(L"清空收藏", ContextAction::ClearFavorites, true, false, -1, true));
+            leaf(tr(Str::Menu_ClearFavorites), ContextAction::ClearFavorites, true, false, -1, true));
     }
-    m_contextItems.push_back(node(L"收藏", std::move(favoriteItems)));
+    m_contextItems.push_back(node(tr(Str::Favorites), std::move(favoriteItems)));
 
     m_contextItems.push_back(
-        leaf(L"关闭", ContextAction::CloseMedia, true, false, -1, false, L"F4"));
+        leaf(tr(Str::Close), ContextAction::CloseMedia, true, false, -1, false, L"F4"));
 
     // Playback
     std::vector<ContextMenuItem> playItems;
-    playItems.push_back(leaf(m_state.playing ? L"暂停" : L"播放", ContextAction::PlayPause,
-                             canPlay, false, -1, false, L"空格"));
+    playItems.push_back(leaf(m_state.playing ? tr(Str::Pause) : tr(Str::Play), ContextAction::PlayPause,
+                             canPlay, false, -1, false, tr(Str::Key_Space)));
     playItems.push_back(
-        leaf(L"停止", ContextAction::Stop, hasMedia, false, -1, true, L"X"));
+        leaf(tr(Str::Stop), ContextAction::Stop, hasMedia, false, -1, true, L"X"));
     playItems.push_back(
-        leaf(L"上一集", ContextAction::Prev, m_playlistIndex > 0, false, -1, false,
+        leaf(tr(Str::PrevEpisode), ContextAction::Prev, m_playlistIndex > 0, false, -1, false,
              L"PageUp"));
-    playItems.push_back(leaf(L"下一集", ContextAction::Next,
+    playItems.push_back(leaf(tr(Str::NextEpisode), ContextAction::Next,
                              m_playlistIndex + 1 < int(m_playlist.size()) || m_loopPlaylist,
                              false, -1, false, L"PageDown"));
-    playItems.push_back(leaf(L"后退 5 秒", ContextAction::SeekBackward, hasMedia, false, 5,
+    playItems.push_back(leaf(tr(Str::Menu_Back5), ContextAction::SeekBackward, hasMedia, false, 5,
                              true, L"←"));
     playItems.push_back(
-        leaf(L"前进 5 秒", ContextAction::SeekForward, hasMedia, false, 5, false, L"→"));
-    playItems.push_back(leaf(L"后退 30 秒", ContextAction::SeekBackward, hasMedia, false,
+        leaf(tr(Str::Menu_Fwd5), ContextAction::SeekForward, hasMedia, false, 5, false, L"→"));
+    playItems.push_back(leaf(tr(Str::Menu_Back30), ContextAction::SeekBackward, hasMedia, false,
                              30, false, L"Ctrl+←"));
-    playItems.push_back(leaf(L"前进 30 秒", ContextAction::SeekForward, hasMedia, false,
+    playItems.push_back(leaf(tr(Str::Menu_Fwd30), ContextAction::SeekForward, hasMedia, false,
                              30, false, L"Ctrl+→"));
     playItems.push_back(
-        leaf(L"跳到开头", ContextAction::SeekStart, hasMedia, false, -1, true, L"Home"));
+        leaf(tr(Str::Seek_Start), ContextAction::SeekStart, hasMedia, false, -1, true, L"Home"));
     playItems.push_back(
-        leaf(L"跳到结尾", ContextAction::SeekEnd, hasMedia, false, -1, false, L"End"));
-    playItems.push_back(leaf(L"单帧步进", ContextAction::StepFrame, hasMedia, false, -1,
+        leaf(tr(Str::Seek_End), ContextAction::SeekEnd, hasMedia, false, -1, false, L"End"));
+    playItems.push_back(leaf(tr(Str::Menu_StepFrame), ContextAction::StepFrame, hasMedia, false, -1,
                              true, L"."));
 
     std::vector<ContextMenuItem> speedItems;
     static const double kSpeeds[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
-    static const wchar_t* const kSpeedLabels[] = {L"0.50x", L"0.75x", L"1.00x",
+    const wchar_t* const kSpeedLabels[] = {L"0.50x", L"0.75x", L"1.00x",
                                                   L"1.25x", L"1.50x", L"2.00x"};
     for (int i = 0; i < int(sizeof(kSpeeds) / sizeof(kSpeeds[0])); ++i) {
         speedItems.push_back(leaf(kSpeedLabels[i], ContextAction::SetSpeed, hasMedia,
                                   std::fabs(m_state.speed - kSpeeds[i]) < 0.01, i));
     }
-    playItems.push_back(node(L"播放速度", std::move(speedItems)));
+    playItems.push_back(node(tr(Str::Menu_Speed), std::move(speedItems)));
     playItems.push_back(
-        leaf(L"循环播放", ContextAction::LoopToggle, true, m_loopPlaylist, -1, true));
-    playItems.push_back(leaf(L"随机播放", ContextAction::ShuffleToggle, true, m_shuffle));
-    m_contextItems.push_back(node(L"播放", std::move(playItems), true));
+        leaf(tr(Str::Loop), ContextAction::LoopToggle, true, m_loopPlaylist, -1, true));
+    playItems.push_back(leaf(tr(Str::Shuffle), ContextAction::ShuffleToggle, true, m_shuffle));
+    m_contextItems.push_back(node(tr(Str::Play), std::move(playItems), true));
 
     // Subtitles
     std::vector<ContextMenuItem> subtitleItems;
-    subtitleItems.push_back(leaf(L"显示字幕", ContextAction::SubtitleToggle, true,
+    subtitleItems.push_back(leaf(tr(Str::Menu_ShowSubtitles), ContextAction::SubtitleToggle, true,
                                  m_subtitlesVisible, -1, false, L"V"));
     subtitleItems.push_back(
-        leaf(L"加载字幕…", ContextAction::LoadSubtitle, true, false, -1, true));
+        leaf(tr(Str::Menu_LoadSubtitle), ContextAction::LoadSubtitle, true, false, -1, true));
 
     std::vector<ContextMenuItem> subtitleTracks;
-    subtitleTracks.push_back(leaf(L"关闭字幕", ContextAction::SelectSubtitle, true,
+    subtitleTracks.push_back(leaf(tr(Str::Menu_HideSubtitles), ContextAction::SelectSubtitle, true,
                                   !m_subtitlesVisible, -1));
     if (m_player) {
         for (const auto& track : m_player->subtitleTracks()) {
@@ -1922,28 +1926,28 @@ void App::buildContextMenu(float x, float y) {
                                           track.selected, track.id));
         }
     }
-    subtitleItems.push_back(node(L"字幕轨道", std::move(subtitleTracks)));
+    subtitleItems.push_back(node(tr(Str::SubtitleTrack), std::move(subtitleTracks)));
 
     std::vector<ContextMenuItem> subtitleDelay;
     static const double kDelays[] = {-1.0, -0.5, -0.1, 0.0, 0.1, 0.5, 1.0};
     for (double value : kDelays) {
         wchar_t label[48]{};
         if (value == 0.0) {
-            swprintf_s(label, 48, L"重置");
+            swprintf_s(label, 48, tr(Str::Reset_Button));
         } else {
-            swprintf_s(label, 48, L"%+.1f 秒", value);
+            swprintf_s(label, 48, tr(Str::Format_SecondsSigned), value);
         }
         subtitleDelay.push_back(
             leaf(label, ContextAction::SetSubtitleDelay, hasMedia, false, int(value * 1000.0),
                  false, value == 0.0 ? L"Z" : L""));
     }
-    subtitleItems.push_back(node(L"字幕延迟", std::move(subtitleDelay)));
+    subtitleItems.push_back(node(tr(Str::Menu_SubtitleDelay), std::move(subtitleDelay)));
 
     std::vector<ContextMenuItem> subtitleStyle;
-    subtitleStyle.push_back(leaf(L"增大字号", ContextAction::SubtitleFontSize, true,
+    subtitleStyle.push_back(leaf(tr(Str::Command_FontUp), ContextAction::SubtitleFontSize, true,
                                  false, 2, false, L""));
     subtitleStyle.push_back(
-        leaf(L"减小字号", ContextAction::SubtitleFontSize, true, false, -2));
+        leaf(tr(Str::Command_FontDown), ContextAction::SubtitleFontSize, true, false, -2));
 
     std::vector<ContextMenuItem> fontItems;
     for (int i = 0; i < kSubtitleFontCount; ++i) {
@@ -1951,25 +1955,25 @@ void App::buildContextMenu(float x, float y) {
                                  m_config.subtitleFont == kSubtitleFonts[i], i));
     }
     subtitleStyle.push_back(
-        node(L"字体：" + m_config.subtitleFont, std::move(fontItems), true));
-    subtitleStyle.push_back(leaf(L"颜色", ContextAction::SubtitleColor));
-    subtitleStyle.push_back(leaf(L"背景", ContextAction::SubtitleBackground, true,
+        node(tr(Str::Settings_FontPrefix) + m_config.subtitleFont, std::move(fontItems), true));
+    subtitleStyle.push_back(leaf(tr(Str::Subtitle_Color), ContextAction::SubtitleColor));
+    subtitleStyle.push_back(leaf(tr(Str::Subtitle_Background), ContextAction::SubtitleBackground, true,
                                  m_config.subtitleBackground));
-    subtitleStyle.push_back(leaf(L"描边", ContextAction::SubtitleBorder, true,
+    subtitleStyle.push_back(leaf(tr(Str::Subtitle_BorderWord), ContextAction::SubtitleBorder, true,
                                  m_config.subtitleBorder));
-    subtitleItems.push_back(node(L"字幕样式", std::move(subtitleStyle)));
-    m_contextItems.push_back(node(L"字幕", std::move(subtitleItems)));
+    subtitleItems.push_back(node(tr(Str::Menu_SubtitleStyle), std::move(subtitleStyle)));
+    m_contextItems.push_back(node(tr(Str::Menu_Subtitles), std::move(subtitleItems)));
 
     // Video
     std::vector<ContextMenuItem> videoItems;
     std::vector<ContextMenuItem> aspectItems;
-    static const wchar_t* const kAspectLabels[] = {L"自动", L"16:9", L"4:3", L"1:1",
-                                                   L"21:9", L"拉伸到窗口"};
+    const wchar_t* const kAspectLabels[] = {tr(Str::Auto), L"16:9", L"4:3", L"1:1",
+                                                   L"21:9", tr(Str::AspectStretch)};
     for (int i = 0; i < 6; ++i) {
         aspectItems.push_back(
             leaf(kAspectLabels[i], ContextAction::Aspect, hasMedia, m_aspect == i, i));
     }
-    videoItems.push_back(node(L"画面比例", std::move(aspectItems)));
+    videoItems.push_back(node(tr(Str::Menu_Aspect), std::move(aspectItems)));
 
     std::vector<ContextMenuItem> rotationItems;
     static const int kRotations[] = {0, 90, 180, 270};
@@ -1979,68 +1983,68 @@ void App::buildContextMenu(float x, float y) {
         rotationItems.push_back(leaf(label, ContextAction::SetRotation, hasMedia,
                                      m_rotation == degrees, degrees));
     }
-    videoItems.push_back(node(L"旋转", std::move(rotationItems)));
-    videoItems.push_back(leaf(L"水平翻转", ContextAction::FlipHorizontal, hasMedia,
+    videoItems.push_back(node(tr(Str::Menu_Rotation), std::move(rotationItems)));
+    videoItems.push_back(leaf(tr(Str::Menu_FlipHorizontal), ContextAction::FlipHorizontal, hasMedia,
                               m_flipH, -1, true));
     videoItems.push_back(
-        leaf(L"垂直翻转", ContextAction::FlipVertical, hasMedia, m_flipV));
+        leaf(tr(Str::Menu_FlipVertical), ContextAction::FlipVertical, hasMedia, m_flipV));
     videoItems.push_back(
-        leaf(L"去隔行", ContextAction::Deinterlace, hasMedia, m_deinterlace));
+        leaf(tr(Str::Menu_Deinterlace), ContextAction::Deinterlace, hasMedia, m_deinterlace));
     videoItems.push_back(
-        leaf(L"HDR 输出（实验）", ContextAction::ToggleHdr, m_renderer.hdrAvailable(),
+        leaf(tr(Str::HdrOutput), ContextAction::ToggleHdr, m_renderer.hdrAvailable(),
              m_renderer.hdrEnabled()));
     videoItems.push_back(
-        leaf(L"锐化", ContextAction::VideoFilterToggle, hasMedia, m_sharpen, 0, true));
+        leaf(tr(Str::Menu_Sharpen), ContextAction::VideoFilterToggle, hasMedia, m_sharpen, 0, true));
     videoItems.push_back(
-        leaf(L"降噪", ContextAction::VideoFilterToggle, hasMedia, m_denoise, 1));
+        leaf(tr(Str::Menu_Denoise), ContextAction::VideoFilterToggle, hasMedia, m_denoise, 1));
 
     // Decoder preference. The current value is cached in Config and applied to
     // the next file; selecting a different one reloads the current file so the
     // switch is visible immediately.
     std::vector<ContextMenuItem> decoderItems;
-    static const wchar_t* const kDecoderLabels[] = {L"自动（优先硬件）", L"D3D11VA 硬解",
-                                                    L"软件解码（CPU）"};
+    const wchar_t* const kDecoderLabels[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+                                                    tr(Str::DecoderSoftwareParen)};
     for (int i = 0; i < 3; ++i) {
         decoderItems.push_back(leaf(kDecoderLabels[i], ContextAction::SetHardwareDecode,
                                     true, m_hwdecIndex == i, i));
     }
-    videoItems.push_back(node(L"解码方式", std::move(decoderItems), true));
+    videoItems.push_back(node(tr(Str::Menu_Decoder), std::move(decoderItems), true));
 
     std::vector<ContextMenuItem> equalizerItems;
-    static const wchar_t* const kEqualizerNames[] = {L"亮度", L"对比度", L"饱和度",
-                                                     L"伽马"};
+    const wchar_t* const kEqualizerNames[] = {tr(Str::Picture_Brightness), tr(Str::Picture_Contrast), tr(Str::Picture_Saturation),
+                                                     tr(Str::Picture_Gamma)};
     for (int i = 0; i < 4; ++i) {
         std::vector<ContextMenuItem> steps;
-        steps.push_back(leaf(L"降低 5", ContextAction::Equalizer, true, false, i * 3 + 0));
-        steps.push_back(leaf(L"提高 5", ContextAction::Equalizer, true, false, i * 3 + 1));
-        steps.push_back(leaf(L"复位", ContextAction::Equalizer, true, false, i * 3 + 2,
+        steps.push_back(leaf(tr(Str::Adjust_Down5), ContextAction::Equalizer, true, false, i * 3 + 0));
+        steps.push_back(leaf(tr(Str::Adjust_Up5), ContextAction::Equalizer, true, false, i * 3 + 1));
+        steps.push_back(leaf(tr(Str::Reset), ContextAction::Equalizer, true, false, i * 3 + 2,
                              true));
         wchar_t label[48]{};
-        swprintf_s(label, 48, L"%s（%d）", kEqualizerNames[i], m_equalizer[i]);
+        swprintf_s(label, 48, tr(Str::Format_NameParen), kEqualizerNames[i], m_equalizer[i]);
         equalizerItems.push_back(node(label, std::move(steps)));
     }
     equalizerItems.push_back(
-        leaf(L"全部复位", ContextAction::Equalizer, true, false, -1, true));
-    videoItems.push_back(node(L"画面调节", std::move(equalizerItems), true));
-    m_contextItems.push_back(node(L"视频", std::move(videoItems)));
+        leaf(tr(Str::ResetAll), ContextAction::Equalizer, true, false, -1, true));
+    videoItems.push_back(node(tr(Str::Menu_PictureAdjust), std::move(equalizerItems), true));
+    m_contextItems.push_back(node(tr(Str::Menu_Video), std::move(videoItems)));
 
     // Sound
     std::vector<ContextMenuItem> soundItems;
-    soundItems.push_back(leaf(L"静音", ContextAction::ToggleMute, true, m_state.muted,
+    soundItems.push_back(leaf(tr(Str::Mute), ContextAction::ToggleMute, true, m_state.muted,
                               false, L"Ctrl+M"));
 
     std::vector<ContextMenuItem> volumeItems;
     volumeItems.push_back(
-        leaf(L"音量 +5%", ContextAction::VolumeDelta, true, false, 5));
+        leaf(tr(Str::VolumeUp5), ContextAction::VolumeDelta, true, false, 5));
     volumeItems.push_back(
-        leaf(L"音量 -5%", ContextAction::VolumeDelta, true, false, -5));
+        leaf(tr(Str::VolumeDown5), ContextAction::VolumeDelta, true, false, -5));
     volumeItems.push_back(
         leaf(L"100%", ContextAction::SetVolume, true, false, 100, true));
     volumeItems.push_back(leaf(L"50%", ContextAction::SetVolume, true, false, 50));
-    soundItems.push_back(node(L"音量", std::move(volumeItems)));
+    soundItems.push_back(node(tr(Str::Volume), std::move(volumeItems)));
 
     std::vector<ContextMenuItem> audioTracks;
-    audioTracks.push_back(leaf(L"关闭音轨", ContextAction::SelectAudio, true, false, -1));
+    audioTracks.push_back(leaf(tr(Str::Menu_MuteAudioTrack), ContextAction::SelectAudio, true, false, -1));
     if (m_player) {
         for (const auto& track : m_player->audioTracks()) {
             if (track.title.empty()) continue;
@@ -2048,7 +2052,7 @@ void App::buildContextMenu(float x, float y) {
                                        track.selected, track.id));
         }
     }
-    soundItems.push_back(node(L"音轨", std::move(audioTracks)));
+    soundItems.push_back(node(tr(Str::AudioTrack), std::move(audioTracks)));
 
     // Audio output devices. The list is queried from mpv each time the menu is
     // built and cached in m_audioDevices so the click only carries an index.
@@ -2060,34 +2064,34 @@ void App::buildContextMenu(float x, float y) {
                                    true, device.selected, i));
     }
     if (deviceItems.empty()) {
-        deviceItems.push_back(leaf(L"默认设备", ContextAction::SelectAudioDevice, false));
+        deviceItems.push_back(leaf(tr(Str::Audio_DefaultDevice), ContextAction::SelectAudioDevice, false));
     }
-    soundItems.push_back(node(L"音频设备", std::move(deviceItems), true));
+    soundItems.push_back(node(tr(Str::AudioDevice), std::move(deviceItems), true));
 
     std::vector<ContextMenuItem> audioDelayItems;
     static const double kAudioDelays[] = {-0.5, -0.1, 0.0, 0.1, 0.5};
     for (double value : kAudioDelays) {
         wchar_t label[48]{};
         if (value == 0.0) {
-            swprintf_s(label, 48, L"重置");
+            swprintf_s(label, 48, tr(Str::Reset_Button));
         } else {
-            swprintf_s(label, 48, L"%+.1f 秒", value);
+            swprintf_s(label, 48, tr(Str::Format_SecondsSigned), value);
         }
         audioDelayItems.push_back(leaf(
             label, ContextAction::AudioDelay, hasMedia, false, int(value * 1000.0), false,
             value == 0.0 ? L"C" : L""));
     }
-    soundItems.push_back(node(L"音轨延迟", std::move(audioDelayItems), true));
+    soundItems.push_back(node(tr(Str::Menu_AudioDelay), std::move(audioDelayItems), true));
 
     std::vector<ContextMenuItem> channelItems;
-    static const wchar_t* const kChannelLabels[] = {L"立体声", L"仅左声道", L"仅右声道"};
+    const wchar_t* const kChannelLabels[] = {tr(Str::Channel_Stereo), tr(Str::Channel_Left), tr(Str::Channel_Right)};
     for (int i = 0; i < 3; ++i) {
         channelItems.push_back(
             leaf(kChannelLabels[i], ContextAction::AudioChannel, hasMedia,
                  m_audioChannels == i, i));
     }
-    soundItems.push_back(node(L"声道", std::move(channelItems)));
-    m_contextItems.push_back(node(L"声音", std::move(soundItems)));
+    soundItems.push_back(node(tr(Str::Menu_Channel), std::move(channelItems)));
+    m_contextItems.push_back(node(tr(Str::Menu_Audio), std::move(soundItems)));
 
     // Skin
     std::vector<ContextMenuItem> skinItems;
@@ -2096,42 +2100,48 @@ void App::buildContextMenu(float x, float y) {
         accentItems.push_back(leaf(kAccentNames[i], ContextAction::AccentColor, true,
                                    m_accentIndex == i, i));
     }
-    skinItems.push_back(node(L"主题色", std::move(accentItems)));
+    skinItems.push_back(node(tr(Str::Accent), std::move(accentItems)));
     skinItems.push_back(
-        leaf(L"重置界面布局", ContextAction::ResetLayout, true, false, -1, true));
-    m_contextItems.push_back(node(L"皮肤", std::move(skinItems)));
+        leaf(tr(Str::ResetLayout), ContextAction::ResetLayout, true, false, -1, true));
+    m_contextItems.push_back(node(tr(Str::Menu_Skin), std::move(skinItems)));
 
     // Config / language / other
     std::vector<ContextMenuItem> configItems;
     configItems.push_back(
-        leaf(L"打开配置目录", ContextAction::OpenConfigFolder, true, false, -1, true));
+        leaf(tr(Str::Menu_OpenConfigDir), ContextAction::OpenConfigFolder, true, false, -1, true));
     configItems.push_back(
-        leaf(L"重置所有设置", ContextAction::ResetSettings, true, false, -1, false));
+        leaf(tr(Str::ResetAllSettings), ContextAction::ResetSettings, true, false, -1, false));
     std::vector<ContextMenuItem> languageItems;
-    languageItems.push_back(
-        leaf(L"简体中文", ContextAction::Language, true, true, -1, false, L""));
-    configItems.push_back(node(L"语言", std::move(languageItems), true));
+    // Row 0 is "follow the system"; the rest are the installed packs. id is the
+    // row index, not a str enum value.
+    languageItems.push_back(leaf(tr(Str::Language_Auto), ContextAction::Language, true,
+                                 m_config.language == languageTagAuto(), 0));
+    for (int i = 0; i < languageCount(); ++i) {
+        languageItems.push_back(leaf(languageNameAt(i), ContextAction::Language, true,
+                                     m_config.language == languageTagAt(i), i + 1));
+    }
+    configItems.push_back(node(tr(Str::Language), std::move(languageItems), true));
     configItems.push_back(
-        leaf(L"关于…", ContextAction::ShowAbout, true, false, -1, true, L"F1"));
-    m_contextItems.push_back(node(L"配置/语言/其他", std::move(configItems)));
+        leaf(tr(Str::About_Menu), ContextAction::ShowAbout, true, false, -1, true, L"F1"));
+    m_contextItems.push_back(node(tr(Str::Menu_ConfigLanguageOther), std::move(configItems)));
 
     // Window position
     std::vector<ContextMenuItem> positionItems;
-    static const wchar_t* const kPositionNames[] = {
-        L"左上", L"上", L"右上", L"左", L"居中", L"右", L"左下", L"下", L"右下"};
+    const wchar_t* const kPositionNames[] = {
+        tr(Str::Position_TopLeft), tr(Str::Position_Top), tr(Str::Position_TopRight), tr(Str::Position_Left), tr(Str::Position_Center), tr(Str::Position_Right), tr(Str::Position_BottomLeft), tr(Str::Position_Bottom), tr(Str::Position_BottomRight)};
     for (int i = 0; i < 9; ++i) {
         positionItems.push_back(
             leaf(kPositionNames[i], ContextAction::WindowPosition, !m_fullscreen, false, i));
     }
-    m_contextItems.push_back(node(L"帧位", std::move(positionItems), true));
+    m_contextItems.push_back(node(tr(Str::Field_FramePos), std::move(positionItems), true));
 
     // Screen
     std::vector<ContextMenuItem> screenItems;
     screenItems.push_back(
-        leaf(L"窗口置顶", ContextAction::AlwaysOnTop, true, m_alwaysOnTop));
-    screenItems.push_back(leaf(L"全屏", ContextAction::Fullscreen, true, m_fullscreen,
+        leaf(tr(Str::Window_AlwaysOnTop), ContextAction::AlwaysOnTop, true, m_alwaysOnTop));
+    screenItems.push_back(leaf(tr(Str::Fullscreen), ContextAction::Fullscreen, true, m_fullscreen,
                                -1, true, L"Enter"));
-    screenItems.push_back(leaf(L"全屏+（隐藏控制栏）", ContextAction::FullscreenPlus,
+    screenItems.push_back(leaf(tr(Str::FullscreenPlus), ContextAction::FullscreenPlus,
                                true, m_plusFullscreen, -1, false, L"Ctrl+Enter"));
 
     std::vector<ContextMenuItem> monitorItems;
@@ -2141,20 +2151,20 @@ void App::buildContextMenu(float x, float y) {
     for (int i = 0; i < int(monitorEntries.size()); ++i) {
         const MonitorEntry& entry = monitorEntries[size_t(i)];
         wchar_t label[64]{};
-        swprintf_s(label, 64, L"显示器 %d", entry.systemNo);
+        swprintf_s(label, 64, tr(Str::Format_Display), entry.systemNo);
         monitorItems.push_back(leaf(label, ContextAction::MonitorSelect, true,
                                     entry.handle == currentHandle, i));
     }
-    screenItems.push_back(node(L"显示器", std::move(monitorItems)));
-    m_contextItems.push_back(node(L"屏幕", std::move(screenItems)));
+    screenItems.push_back(node(tr(Str::Menu_Display), std::move(monitorItems)));
+    m_contextItems.push_back(node(tr(Str::Menu_Screen), std::move(screenItems)));
 
     // Bottom group (options / info / exit)
     m_contextItems.push_back(
-        leaf(L"选项…", ContextAction::Settings, true, false, -1, true, L"F5"));
+        leaf(tr(Str::Menu_Options), ContextAction::Settings, true, false, -1, true, L"F5"));
     m_contextItems.push_back(
-        leaf(L"属性…", ContextAction::ShowInfo, hasMedia, false, -1, false, L"Ctrl+F1"));
+        leaf(tr(Str::Menu_PropertiesDots), ContextAction::ShowInfo, hasMedia, false, -1, false, L"Ctrl+F1"));
     m_contextItems.push_back(
-        leaf(L"退出", ContextAction::Exit, true, false, -1, true, L"Alt+F4"));
+        leaf(tr(Str::Exit), ContextAction::Exit, true, false, -1, true, L"Alt+F4"));
 
     m_contextX = x;
     m_contextY = y;
@@ -2193,11 +2203,11 @@ void App::executeContextItem(const ContextMenuItem& item) {
             break;
         case ContextAction::LoopToggle:
             m_loopPlaylist = !m_loopPlaylist;
-            showToast(m_loopPlaylist ? L"循环播放：开" : L"循环播放：关");
+            showToast(m_loopPlaylist ? tr(Str::LoopOn) : tr(Str::LoopOff));
             break;
         case ContextAction::ShuffleToggle:
             m_shuffle = !m_shuffle;
-            showToast(m_shuffle ? L"随机播放：开" : L"随机播放：关");
+            showToast(m_shuffle ? tr(Str::ShuffleOn) : tr(Str::ShuffleOff));
             break;
         case ContextAction::SubtitleToggle:
             toggleSubtitles();
@@ -2226,12 +2236,12 @@ void App::executeContextItem(const ContextMenuItem& item) {
         case ContextAction::ClearFavorites:
             m_config.favorites.clear();
             m_config.save();
-            showToast(L"收藏已清空");
+            showToast(tr(Str::Toast_FavoritesCleared));
             break;
         case ContextAction::ClearRecent:
             m_config.recent.clear();
             m_config.save();
-            showToast(L"最近播放已清空");
+            showToast(tr(Str::Toast_RecentCleared));
             break;
         case ContextAction::ToggleControlBar:
             toggleControlBar();
@@ -2353,9 +2363,19 @@ void App::executeContextItem(const ContextMenuItem& item) {
         case ContextAction::ResetSettings:
             resetAllSettings();
             break;
-        case ContextAction::Language:
-            showToast(L"当前仅提供简体中文");
+        case ContextAction::Language: {
+            // id 0 = follow the system, otherwise pack index + 1.
+            const std::wstring tag = item.id == 0 ? std::wstring(languageTagAuto())
+                                                 : std::wstring(languageTagAt(item.id - 1));
+            if (item.id >= 0 && isValidLanguageTag(tag) && tag != m_config.language) {
+                m_config.language = tag;
+                setLanguageByTag(tag);
+                m_config.save();
+                // Rebuild text formats so the new language gets its lead font.
+                m_ui.init(*m_renderer.painter());
+            }
             break;
+        }
         case ContextAction::ToggleHdr:
             handleSettingsAction(SettingsAction::Hdr);
             break;
@@ -2386,16 +2406,16 @@ void App::setSpeedIndex(int index) {
     if (m_player) m_player->setSpeed(kSpeeds[index]);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, L"速度 %.2fx", kSpeeds[index]);
+    swprintf_s(buffer, 32, tr(Str::Format_Speed), kSpeeds[index]);
     showToast(buffer);
 }
 
 void App::setAspect(int mode) {
-    static const wchar_t* const kSpecs[] = {L"no", L"16:9", L"4:3", L"1:1", L"21:9",
+    const wchar_t* const kSpecs[] = {L"no", L"16:9", L"4:3", L"1:1", L"21:9",
                                             L"-1"};
-    static const wchar_t* const kLabels[] = {L"比例：自动", L"比例：16:9", L"比例：4:3",
-                                             L"比例：1:1", L"比例：21:9",
-                                             L"比例：拉伸到窗口"};
+    const wchar_t* const kLabels[] = {tr(Str::Aspect_Auto), tr(Str::Aspect_16_9), tr(Str::Aspect_4_3),
+                                             tr(Str::Aspect_1_1), tr(Str::Aspect_21_9),
+                                             tr(Str::Aspect_Stretch)};
 
     m_aspect = std::clamp(mode, 0, 5);
     if (m_player) m_player->setAspectOverride(kSpecs[m_aspect]);
@@ -2407,7 +2427,7 @@ void App::cycleRotation() {
     if (m_player) m_player->setRotation(m_rotation);
 
     wchar_t buffer[32]{};
-    swprintf_s(buffer, 32, L"旋转 %d°", m_rotation);
+    swprintf_s(buffer, 32, tr(Str::Format_Rotation), m_rotation);
     showToast(buffer);
 }
 
@@ -2415,7 +2435,7 @@ void App::toggleAlwaysOnTop() {
     m_alwaysOnTop = !m_alwaysOnTop;
     SetWindowPos(m_hwnd, m_alwaysOnTop ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
                  SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-    showToast(m_alwaysOnTop ? L"窗口置顶：开" : L"窗口置顶：关");
+    showToast(m_alwaysOnTop ? tr(Str::AlwaysOnTopOn) : tr(Str::AlwaysOnTopOff));
 }
 
 void App::loadSubtitleDialog() {
@@ -2428,11 +2448,11 @@ void App::loadSubtitleDialog() {
     }
 
     COMDLG_FILTERSPEC filters[] = {
-        {L"字幕文件", L"*.srt;*.ass;*.ssa;*.vtt;*.sub"},
-        {L"所有文件", L"*.*"},
+        {tr(Str::FileFilter_Subtitle), L"*.srt;*.ass;*.ssa;*.vtt;*.sub"},
+        {tr(Str::FileFilter_All), L"*.*"},
     };
     dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetTitle(L"加载字幕");
+    dialog->SetTitle(tr(Str::Command_LoadSubtitle));
 
     DWORD options = 0;
     if (SUCCEEDED(dialog->GetOptions(&options))) {
@@ -2446,7 +2466,7 @@ void App::loadSubtitleDialog() {
 
     PWSTR path = nullptr;
     if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path))) {
-        showToast(m_player->loadSubtitle(path) ? L"字幕已加载" : L"字幕加载失败");
+        showToast(m_player->loadSubtitle(path) ? tr(Str::Toast_SubtitleLoaded) : tr(Str::Toast_SubtitleFailed));
         CoTaskMemFree(path);
     }
 }
@@ -2503,51 +2523,51 @@ void App::handleContextAction(ContextAction action) {
 void App::tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const {
     switch (hit) {
         case Hit::PlayPause:
-            label = L"播放 / 暂停";
-            shortcut = L"空格";
+            label = tr(Str::Menu_PlayPause);
+            shortcut = tr(Str::Key_Space);
             break;
         case Hit::Prev:
-            label = L"上一集";
+            label = tr(Str::PrevEpisode);
             shortcut = L"PageUp";
             break;
         case Hit::SeekBack:
-            label = L"后退 10 秒";
+            label = tr(Str::Menu_Back10);
             shortcut = L"←";
             break;
         case Hit::SeekForward:
-            label = L"前进 10 秒";
+            label = tr(Str::Menu_Fwd10);
             shortcut = L"→";
             break;
         case Hit::Next:
-            label = L"下一集";
+            label = tr(Str::NextEpisode);
             shortcut = L"PageDown";
             break;
         case Hit::Stop:
-            label = L"中止";
+            label = tr(Str::Abort);
             shortcut = L"X";
             break;
         case Hit::Timeline:
-            label = L"点击 / 拖动定位";
+            label = tr(Str::Hint_Seek);
             shortcut = L"← / →";
             break;
         case Hit::Volume:
-            label = L"音量";
+            label = tr(Str::Volume);
             shortcut = L"↑ / ↓";
             break;
         case Hit::Mute:
-            label = L"静音";
+            label = tr(Str::Mute);
             shortcut = L"Ctrl+M";
             break;
         case Hit::Fullscreen:
-            label = L"全屏";
+            label = tr(Str::Fullscreen);
             shortcut = L"F11";
             break;
         case Hit::Playlist:
-            label = L"播放列表";
+            label = tr(Str::Playlist_Title);
             shortcut = L"L";
             break;
         case Hit::Settings:
-            label = L"设置";
+            label = tr(Str::Settings);
             shortcut = L"Ctrl+,";
             break;
         default:
@@ -2559,13 +2579,13 @@ void App::tooltipForTitle(TitleButton button, std::wstring& label,
                           std::wstring& shortcut) const {
     switch (button) {
         case TitleButton::Minimize:
-            label = L"最小化";
+            label = tr(Str::Minimize);
             break;
         case TitleButton::Maximize:
-            label = L"最大化 / 还原";
+            label = tr(Str::MaximizeRestore);
             break;
         case TitleButton::Close:
-            label = L"关闭";
+            label = tr(Str::Close);
             shortcut = L"Alt+F4";
             break;
         default:
@@ -2951,7 +2971,7 @@ void App::onKeyDown(WPARAM key) {
 void App::onDrop(HDROP drop) {
     POINT point{};
     DragQueryPoint(drop, &point);
-    const D2D1_POINT_2F dip = toDip(point.x, point.y);
+    const gfx::Point dip = toDip(point.x, point.y);
     const bool ontoPlaylist = m_playlistOpen && !m_settingsOpen &&
                               m_ui.playlistContains(dip.x, dip.y);
 
@@ -3020,7 +3040,7 @@ bool App::isVideoFile(const std::wstring& path) {
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](wchar_t c) { return wchar_t(std::towlower(c)); });
 
-    static const wchar_t* const kExtensions[] = {
+    const wchar_t* const kExtensions[] = {
         L".mp4", L".mkv", L".avi", L".mov", L".webm", L".flv", L".ts",
         L".m4v", L".mpg", L".mpeg", L".wmv", L".m2ts", L".rmvb", L".3gp",
     };
@@ -3391,11 +3411,11 @@ void App::openFileDialog() {
     }
 
     COMDLG_FILTERSPEC filters[] = {
-        {L"视频文件", L"*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.ts;*.m4v;*.mpg;*.wmv"},
-        {L"所有文件", L"*.*"},
+        {tr(Str::FileFilter_Video), L"*.mp4;*.mkv;*.avi;*.mov;*.webm;*.flv;*.ts;*.m4v;*.mpg;*.wmv"},
+        {tr(Str::FileFilter_All), L"*.*"},
     };
     dialog->SetFileTypes(ARRAYSIZE(filters), filters);
-    dialog->SetTitle(L"打开视频");
+    dialog->SetTitle(tr(Str::Command_OpenVideo));
 
     DWORD options = 0;
     if (SUCCEEDED(dialog->GetOptions(&options))) {
@@ -3443,7 +3463,7 @@ void App::openFolderDialog() {
         dialog->SetOptions(options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM |
                            FOS_PATHMUSTEXIST);
     }
-    dialog->SetTitle(L"打开文件夹");
+    dialog->SetTitle(tr(Str::Command_OpenFolder));
 
     if (FAILED(dialog->Show(m_hwnd))) return;
 
@@ -3773,7 +3793,7 @@ LRESULT App::handle(UINT message, WPARAM wParam, LPARAM lParam) {
                 POINT point{};
                 GetCursorPos(&point);
                 ScreenToClient(m_hwnd, &point);
-                const D2D1_POINT_2F dip = toDip(point.x, point.y);
+                const gfx::Point dip = toDip(point.x, point.y);
                 if (m_ui.dockSplitterAt(dip.x, dip.y)) {
                     SetCursor(LoadCursorW(nullptr, IDC_SIZEWE));
                     return TRUE;

@@ -9,6 +9,7 @@
 #include <sys/types.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cctype>
 #include <cstdio>
@@ -157,6 +158,23 @@ namespace pal {
 
 std::string toUtf8(const std::wstring& text) { return encodeUtf8(text); }
 std::wstring fromUtf8(const std::string& text) { return decodeUtf8(text); }
+
+std::wstring uiLanguage() {
+    // LC_ALL > LC_MESSAGES > LANG, per POSIX precedence.
+    for (const char* name : {"LC_ALL", "LC_MESSAGES", "LANG"}) {
+        const char* value = std::getenv(name);
+        if (!value || !*value) continue;
+        std::string tag(value);
+        // "zh_CN.UTF-8@euro" -> "zh-CN"
+        const size_t dot = tag.find('.');
+        if (dot != std::string::npos) tag.erase(dot);
+        const size_t at = tag.find('@');
+        if (at != std::string::npos) tag.erase(at);
+        std::replace(tag.begin(), tag.end(), '_', '-');
+        if (!tag.empty() && tag != "C" && tag != "POSIX") return decodeUtf8(tag);
+    }
+    return L"en-US";
+}
 
 std::wstring configDirectory() {
     const std::wstring base = envPath("XDG_CONFIG_HOME");

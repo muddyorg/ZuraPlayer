@@ -8,7 +8,10 @@
 #include <dxgi1_2.h>
 #include <wrl/client.h>
 
+#include <memory>
+
 #include "core/VideoFrame.h"
+#include "gfx/Painter.h"
 #include "ui/Ui.h"
 
 using Microsoft::WRL::ComPtr;
@@ -38,6 +41,10 @@ public:
     [[nodiscard]] IDXGIFactory2* factory() const { return m_factory.Get(); }
     [[nodiscard]] ID2D1DeviceContext* d2dContext() const { return m_d2d.Get(); }
     [[nodiscard]] IDCompositionDevice* composition() const { return m_compDevice.Get(); }
+
+    // Platform-neutral drawing surface handed to the UI. Created on first use
+    // and rebuilt if the underlying D2D context is ever recreated.
+    gfx::Painter* painter();
 
 private:
     bool createDevice();
@@ -80,6 +87,9 @@ private:
     // Zero-copy path: a D2D bitmap wrapping libmpv's D3D11 render target.
     ComPtr<ID2D1Bitmap1> m_gpuBitmap;
     void* m_gpuSource = nullptr;
+
+    std::unique_ptr<gfx::Painter> m_painter;
+    ID2D1DeviceContext* m_painterContext = nullptr;
 
     bool m_ok = false;
 };

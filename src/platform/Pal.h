@@ -19,6 +19,8 @@ namespace pal {
 // ---------------------------------------------------------------- text ----
 std::string toUtf8(const std::wstring& text);
 std::wstring fromUtf8(const std::string& text);
+// OS UI language tag such as "zh-CN" / "en-US". Falls back to "en-US".
+std::wstring uiLanguage();
 
 // ----------------------------------------------------------- filesystem ----
 // Per-user directory for config.ini, created on first call.
