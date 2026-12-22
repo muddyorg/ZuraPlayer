@@ -2,6 +2,7 @@
 # Build outputs
 # ---------------------------------------------------------------------------
 build/
+build-*/
 out/
 dist/
 bin/
@@ -61,6 +62,9 @@ compile_commands.json
 third_party/mpv/include/
 third_party/mpv/bin/
 third_party/mpv/_download/
+
+# Fetched with scripts/fetch-sdl3.ps1 (headers + import lib + DLL per arch).
+third_party/sdl3/
 
 # ---------------------------------------------------------------------------
 # OS junk

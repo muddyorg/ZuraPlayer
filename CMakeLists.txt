@@ -14,6 +14,15 @@ endif()
 
 option(ZURA_WITH_MPV "Build with the libmpv backend (requires third_party/mpv)" OFF)
 
+# IWindow backend. win32 is the native Windows shell; sdl is the portable one
+# (Linux, and a compile/run check for the abstraction on Windows).
+set(ZURA_WINDOW_BACKEND "win32" CACHE STRING "Window backend: win32 or sdl")
+set_property(CACHE ZURA_WINDOW_BACKEND PROPERTY STRINGS win32 sdl)
+if(NOT WIN32 AND ZURA_WINDOW_BACKEND STREQUAL "win32")
+    set(ZURA_WINDOW_BACKEND "sdl")
+endif()
+message(STATUS "ZuraPlayer: window backend = ${ZURA_WINDOW_BACKEND}")
+
 # Auto-enable the mpv backend once the headers are present.
 if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/mpv/include/mpv/client.h")
     set(ZURA_WITH_MPV ON)
@@ -49,6 +58,27 @@ endif()
 set(ZURA_PLATFORM_SOURCES)
 set(ZURA_SHELL_SOURCES)
 
+# ------------------------------------------------------------- SDL3 lookup --
+# Preferred: a local SDK dropped in by scripts/fetch-sdl3.ps1 (Windows), then an
+# installed SDL3 package, then pkg-config (typical on Linux).
+if(ZURA_WINDOW_BACKEND STREQUAL "sdl")
+    if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/sdl3/cmake/SDL3Config.cmake")
+        set(SDL3_DIR "${CMAKE_SOURCE_DIR}/third_party/sdl3/cmake" CACHE PATH "" FORCE)
+    endif()
+    find_package(SDL3 CONFIG QUIET)
+    if(NOT SDL3_FOUND)
+        find_package(PkgConfig QUIET)
+        if(PkgConfig_FOUND)
+            pkg_check_modules(SDL3 IMPORTED_TARGET sdl3)
+        endif()
+    endif()
+    if(NOT SDL3_FOUND AND NOT TARGET PkgConfig::SDL3)
+        message(FATAL_ERROR
+            "SDL3 未找到。Windows 上先运行 scripts/fetch-sdl3.ps1 再配置；"
+            "Linux 上安装 libsdl3-dev（或 pkg-config 能找到的 sdl3）。")
+    endif()
+endif()
+
 if(WIN32)
     list(APPEND ZURA_SHELL_SOURCES
         src/main.cpp
@@ -62,28 +92,39 @@ if(WIN32)
     )
     list(APPEND ZURA_PLATFORM_SOURCES
         src/platform/PalWin32.cpp
-        src/platform/WindowWin32.cpp
-        src/platform/WindowWin32.h
         src/platform/Window.h
         src/platform/Pal.h
         src/core/FileAssoc.cpp
     )
+    if(ZURA_WINDOW_BACKEND STREQUAL "sdl")
+        list(APPEND ZURA_PLATFORM_SOURCES
+            src/platform/WindowSDL.cpp
+            src/platform/WindowSDL.h
+        )
+    else()
+        list(APPEND ZURA_PLATFORM_SOURCES
+            src/platform/WindowWin32.cpp
+            src/platform/WindowWin32.h
+        )
+    endif()
 elseif(APPLE)
     message(FATAL_ERROR
         "macOS 后端尚未实现。已完成：PAL 抽象层 + core 层去 Windows 化。"
-        "剩余工作见 docs/跨平台移植方案.md（M2 窗口层 / M3 Painter / M4 视频输出）。")
+        "剩余工作见 docs/跨平台移植方案.md（M3 Painter / M4 视频输出）。")
 else()
-    # Linux: the PAL implementation and the pure C++ core are already portable,
-    # but the shell (Win32 window proc, D3D11/D2D renderer, Segoe icon font) is
-    # not ported yet. Doing so is M2..M4 in docs/跨平台移植方案.md.
+    # Linux: PAL + SDL window backend are in place; the shell still needs a
+    # Painter backend (Skia) and the mpv OpenGL output path.
     list(APPEND ZURA_PLATFORM_SOURCES
         src/platform/PalLinux.cpp
         src/platform/Window.h
+        src/platform/WindowSDL.cpp
+        src/platform/WindowSDL.h
     )
     message(FATAL_ERROR
-        "Linux 后端尚未实现（当前仅 Windows 可完整构建）。"
-        "已完成：PAL 抽象层 + core 层去 Windows 化；剩余 M2 窗口层 / M3 Painter(Skia) / "
-        "M4 视频输出(mpv OpenGL) / M5 打包。详见 docs/跨平台移植方案.md。")
+        "Linux 外壳尚未完成（当前仅 Windows 可完整构建）。"
+        "已完成：PAL 抽象层、core 层去 Windows 化、IWindow + SDL3 后端、Painter 接口；"
+        "剩余 M3-Linux Painter(Skia) / M4 视频输出(mpv OpenGL) / M5 打包。"
+        "详见 docs/跨平台移植方案.md。")
 endif()
 
 if(WIN32)
@@ -101,8 +142,30 @@ target_compile_definitions(ZuraPlayer PRIVATE
     _UNICODE
     NOMINMAX
     WIN32_LEAN_AND_MEAN
+    $<$<STREQUAL:${ZURA_WINDOW_BACKEND},sdl>:SDL_MAIN_HANDLED>
     $<$<BOOL:${ZURA_WITH_MPV}>:ZURA_WITH_MPV>
 )
+
+if(ZURA_WINDOW_BACKEND STREQUAL "sdl")
+    if(TARGET SDL3::SDL3)
+        target_link_libraries(ZuraPlayer PRIVATE SDL3::SDL3)
+    else()
+        target_link_libraries(ZuraPlayer PRIVATE PkgConfig::SDL3)
+    endif()
+
+    if(WIN32)
+        # Ship the DLL next to the exe; it comes from third_party/sdl3.
+        set(ZURA_SDL_RUNTIME "${CMAKE_SOURCE_DIR}/third_party/sdl3/lib/x64/SDL3.dll")
+        if(EXISTS "${ZURA_SDL_RUNTIME}")
+            add_custom_command(TARGET ZuraPlayer POST_BUILD
+                COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                        "${ZURA_SDL_RUNTIME}"
+                        "$<TARGET_FILE_DIR:ZuraPlayer>"
+                VERBATIM
+            )
+        endif()
+    endif()
+endif()
 
 if(MSVC)
     target_compile_options(ZuraPlayer PRIVATE /utf-8 /W4 /permissive-)
@@ -170,6 +233,18 @@ if(ZURA_WITH_MPV)
 endif()
 
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" PROPERTY VS_STARTUP_PROJECT ZuraPlayer)
+
+if(NOT WIN32)
+    # Optional: container duration probing in PalLinux uses libavformat when the
+    # headers are present (the same ffmpeg libmpv ships with).
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(AVFORMAT IMPORTED_TARGET libavformat)
+        if(AVFORMAT_FOUND)
+            target_link_libraries(ZuraPlayer PRIVATE PkgConfig::AVFORMAT)
+        endif()
+    endif()
+endif()
 
 message(STATUS "ZuraPlayer: libmpv backend = ${ZURA_WITH_MPV}")
 message(STATUS "ZuraPlayer: PLATFORM sources = ${ZURA_PLATFORM_SOURCES}")

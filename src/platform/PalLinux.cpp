@@ -7,6 +7,8 @@
 
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
+#include <fcntl.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -20,6 +22,13 @@
 #include <iterator>
 #include <string>
 #include <vector>
+
+#if __has_include(<libavformat/avformat.h>)
+#define ZURA_HAVE_LIBAVFORMAT 1
+extern "C" {
+#include <libavformat/avformat.h>
+}
+#endif
 
 namespace {
 
@@ -151,6 +160,96 @@ std::wstring dataHome() {
 }
 
 std::wstring desktopEntryPath() { return dataHome() + L"/applications/zuraplayer.desktop"; }
+
+// Runs a helper synchronously and captures its stdout. Used for the desktop
+// dialogs (zenity / kdialog), which print the chosen paths and exit.
+bool runCapture(const std::vector<std::string>& argv, std::string& out) {
+    if (argv.empty()) return false;
+
+    std::vector<char*> raw;
+    raw.reserve(argv.size() + 1);
+    for (const auto& arg : argv) raw.push_back(const_cast<char*>(arg.c_str()));
+    raw.push_back(nullptr);
+
+    int fds[2] = {-1, -1};
+    if (::pipe(fds) != 0) return false;
+
+    const pid_t pid = ::fork();
+    if (pid < 0) {
+        ::close(fds[0]);
+        ::close(fds[1]);
+        return false;
+    }
+    if (pid == 0) {
+        ::dup2(fds[1], STDOUT_FILENO);
+        ::close(fds[0]);
+        ::close(fds[1]);
+        // Dialog helpers like to print warnings on stderr; keep them out of the
+        // player's own log.
+        const int devNull = ::open("/dev/null", O_WRONLY);
+        if (devNull >= 0) {
+            ::dup2(devNull, STDERR_FILENO);
+            ::close(devNull);
+        }
+        ::execvp(raw[0], raw.data());
+        ::_exit(127);
+    }
+
+    ::close(fds[1]);
+    char buffer[4096];
+    ssize_t count = 0;
+    while ((count = ::read(fds[0], buffer, sizeof(buffer))) > 0) {
+        out.append(buffer, size_t(count));
+    }
+    ::close(fds[0]);
+
+    int status = 0;
+    if (::waitpid(pid, &status, 0) < 0) return false;
+    return WIFEXITED(status) && WEXITSTATUS(status) == 0;
+}
+
+// Whether a helper is on PATH; avoids forking a process per keystroke.
+bool commandExists(const char* name) {
+    const char* path = std::getenv("PATH");
+    if (!path) return false;
+    const std::string list(path);
+    size_t start = 0;
+    while (start <= list.size()) {
+        const size_t colon = list.find(':', start);
+        const std::string dir = list.substr(start, colon == std::string::npos ? std::string::npos
+                                                                             : colon - start);
+        if (!dir.empty()) {
+            const std::string candidate = dir + "/" + name;
+            if (::access(candidate.c_str(), X_OK) == 0) return true;
+        }
+        if (colon == std::string::npos) break;
+        start = colon + 1;
+    }
+    return false;
+}
+
+// "*.mp4;*.mkv" (the Windows-style filter the app uses) -> "*.mp4 *.mkv"
+std::string dialogPattern(const std::wstring& pattern) {
+    std::string out = encodeUtf8(pattern);
+    for (char& ch : out) {
+        if (ch == ';' || ch == ',') ch = ' ';
+    }
+    return out;
+}
+
+std::vector<std::wstring> splitLines(const std::string& text) {
+    std::vector<std::wstring> out;
+    size_t start = 0;
+    while (start < text.size()) {
+        size_t end = text.find('\n', start);
+        if (end == std::string::npos) end = text.size();
+        std::string line = text.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (!line.empty()) out.push_back(decodeUtf8(line));
+    }
+    return out;
+}
 
 }  // namespace
 
@@ -303,11 +402,24 @@ bool openExternally(const std::wstring& path) {
 }
 
 double probeMediaDuration(const std::wstring& path) {
-    // TODO(M2): read the container duration with libavformat (already a
-    // dependency of libmpv) instead of shell metadata. Until then the playlist
-    // simply shows no length for files that have never been opened.
+#if ZURA_HAVE_LIBAVFORMAT
+    if (path.empty()) return 0.0;
+    AVFormatContext* context = nullptr;
+    const std::string utf8 = encodeUtf8(path);
+    if (avformat_open_input(&context, utf8.c_str(), nullptr, nullptr) != 0) return 0.0;
+
+    double seconds = 0.0;
+    if (avformat_find_stream_info(context, nullptr) >= 0 && context->duration > 0) {
+        seconds = double(context->duration) / double(AV_TIME_BASE);
+    }
+    avformat_close_input(&context);
+    return seconds;
+#else
+    // Built without libavformat headers: the playlist simply shows no length
+    // for files that have never been played.
     (void)path;
     return 0.0;
+#endif
 }
 
 bool supportsFileAssociation() { return true; }
@@ -354,15 +466,62 @@ void initRuntime() {
     // No COM, no DPI awareness: the compositor handles scaling.
 }
 
-std::vector<std::wstring> openFilesDialog(void*, const std::wstring&,
-                                          const std::vector<FileFilter>&) {
-    // TODO(M2): xdg-desktop-portal (org.freedesktop.portal.FileChooser) or a
-    // zenity/kdialog fallback.
+std::vector<std::wstring> openFilesDialog(void*, const std::wstring& title,
+                                          const std::vector<FileFilter>& filters) {
+    // zenity (GTK) is the common denominator on GNOME/XFCE/Cinnamon; kdialog
+    // covers KDE. A portal dialog would need the whole org.freedesktop.portal
+    // D-Bus dance, which is not worth it for a file picker.
+    const std::string titleUtf8 = encodeUtf8(title);
+
+    if (commandExists("zenity")) {
+        std::vector<std::string> argv{"zenity", "--file-selection", "--multiple",
+                                      "--separator=\n", "--title=" + titleUtf8};
+        for (const auto& filter : filters) {
+            argv.push_back("--file-filter=" + encodeUtf8(filter.label) + " | " +
+                           dialogPattern(filter.pattern));
+        }
+        std::string out;
+        if (!runCapture(argv, out)) return {};
+        return splitLines(out);
+    }
+
+    if (commandExists("kdialog")) {
+        std::vector<std::string> argv{"kdialog", "--title", titleUtf8, "--multiple",
+                                      "--separate-output", "--getopenfilename",
+                                      encodeUtf8(homeDirectory())};
+        for (const auto& filter : filters) {
+            argv.push_back(encodeUtf8(filter.label) + " (" + dialogPattern(filter.pattern) + ")");
+        }
+        std::string out;
+        if (!runCapture(argv, out)) return {};
+        return splitLines(out);
+    }
+
     return {};
 }
 
-std::wstring pickFolderDialog(void*, const std::wstring&) {
-    // TODO(M2): same portal call with the "directory" option.
+std::wstring pickFolderDialog(void*, const std::wstring& title) {
+    const std::string titleUtf8 = encodeUtf8(title);
+
+    if (commandExists("zenity")) {
+        std::string out;
+        if (runCapture({"zenity", "--file-selection", "--directory", "--title=" + titleUtf8}, out)) {
+            const std::vector<std::wstring> lines = splitLines(out);
+            if (!lines.empty()) return lines.front();
+        }
+        return {};
+    }
+
+    if (commandExists("kdialog")) {
+        std::string out;
+        if (runCapture({"kdialog", "--title", titleUtf8, "--getexistingdirectory",
+                        encodeUtf8(homeDirectory())}, out)) {
+            const std::vector<std::wstring> lines = splitLines(out);
+            if (!lines.empty()) return lines.front();
+        }
+        return {};
+    }
+
     return {};
 }
 
