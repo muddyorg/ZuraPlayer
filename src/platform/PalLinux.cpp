@@ -1,0 +1,279 @@
+// Linux implementation of the platform abstraction layer.
+//
+// Nothing here depends on a GUI toolkit: paths, files, xdg-open, and the
+// .desktop entry that stands in for Windows registry file associations.
+
+#include "platform/Pal.h"
+
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#include <cerrno>
+#include <cctype>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <ctime>
+#include <cwchar>
+#include <iterator>
+#include <string>
+#include <vector>
+
+namespace {
+
+// std::wstring is UTF-32 on Linux, so the conversions are plain code point
+// walks rather than a library call.
+std::string encodeUtf8(const std::wstring& text) {
+    std::string out;
+    out.reserve(text.size() * 3);
+    for (const wchar_t wc : text) {
+        const unsigned cp = unsigned(wc);
+        if (cp < 0x80) {
+            out.push_back(char(cp));
+        } else if (cp < 0x800) {
+            out.push_back(char(0xC0 | (cp >> 6)));
+            out.push_back(char(0x80 | (cp & 0x3F)));
+        } else if (cp < 0x10000) {
+            out.push_back(char(0xE0 | (cp >> 12)));
+            out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(char(0x80 | (cp & 0x3F)));
+        } else {
+            out.push_back(char(0xF0 | (cp >> 18)));
+            out.push_back(char(0x80 | ((cp >> 12) & 0x3F)));
+            out.push_back(char(0x80 | ((cp >> 6) & 0x3F)));
+            out.push_back(char(0x80 | (cp & 0x3F)));
+        }
+    }
+    return out;
+}
+
+std::wstring decodeUtf8(const std::string& text) {
+    std::wstring out;
+    out.reserve(text.size());
+    size_t i = 0;
+    while (i < text.size()) {
+        const unsigned char lead = static_cast<unsigned char>(text[i]);
+        unsigned cp = lead;
+        int extra = 0;
+        if (lead < 0x80) {
+            cp = lead;
+        } else if ((lead & 0xE0) == 0xC0) {
+            cp = lead & 0x1Fu;
+            extra = 1;
+        } else if ((lead & 0xF0) == 0xE0) {
+            cp = lead & 0x0Fu;
+            extra = 2;
+        } else if ((lead & 0xF8) == 0xF0) {
+            cp = lead & 0x07u;
+            extra = 3;
+        } else {
+            ++i;  // stray continuation byte, skip it
+            continue;
+        }
+        if (i + size_t(extra) >= text.size()) break;
+        for (int k = 1; k <= extra; ++k) {
+            cp = (cp << 6) | (static_cast<unsigned char>(text[i + size_t(k)]) & 0x3Fu);
+        }
+        out.push_back(wchar_t(cp));
+        i += size_t(extra) + 1;
+    }
+    return out;
+}
+
+std::wstring fromBytes(const char* bytes) {
+    return bytes ? decodeUtf8(std::string(bytes)) : std::wstring();
+}
+
+std::wstring envPath(const char* name) {
+    const char* value = std::getenv(name);
+    if (!value || !*value) return {};
+    return fromBytes(value);
+}
+
+std::wstring homeDirectory() {
+    std::wstring home = envPath("HOME");
+    if (!home.empty()) return home;
+    return L"/tmp";
+}
+
+bool directoryExists(const std::wstring& path) {
+    if (path.empty()) return false;
+    struct stat info {};
+    if (::stat(encodeUtf8(path).c_str(), &info) != 0) return false;
+    return S_ISDIR(info.st_mode);
+}
+
+bool makeDirectories(const std::wstring& path) {
+    if (path.empty()) return false;
+    if (directoryExists(path)) return true;
+    const size_t slash = path.find_last_of(L'/');
+    if (slash != std::wstring::npos && slash > 0) {
+        if (!makeDirectories(path.substr(0, slash))) return false;
+    }
+    if (::mkdir(encodeUtf8(path).c_str(), 0755) == 0) return true;
+    return errno == EEXIST;
+}
+
+// Launches a detached helper process; the player keeps running if it fails.
+bool spawn(const std::vector<std::string>& argv) {
+    if (argv.empty()) return false;
+    std::vector<char*> raw;
+    raw.reserve(argv.size() + 1);
+    for (const auto& arg : argv) raw.push_back(const_cast<char*>(arg.c_str()));
+    raw.push_back(nullptr);
+
+    const pid_t pid = ::fork();
+    if (pid < 0) return false;
+    if (pid == 0) {
+        ::setsid();
+        ::execvp(raw[0], raw.data());
+        ::_exit(127);
+    }
+    return true;
+}
+
+const wchar_t* const kDesktopEntry =
+    L"[Desktop Entry]\n"
+    L"Type=Application\n"
+    L"Name=ZuraPlayer\n"
+    L"Comment=Fast local video player\n"
+    L"Exec=\"%s\" %%f\n"
+    L"Terminal=false\n"
+    L"Categories=AudioVideo;Player;Video;\n"
+    L"MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;"
+    L"video/quicktime;video/mpeg;video/ogg;video/x-flv;video/mp2t;\n";
+
+std::wstring dataHome() {
+    const std::wstring data = envPath("XDG_DATA_HOME");
+    return data.empty() ? homeDirectory() + L"/.local/share" : data;
+}
+
+std::wstring desktopEntryPath() { return dataHome() + L"/applications/zuraplayer.desktop"; }
+
+}  // namespace
+
+namespace pal {
+
+std::string toUtf8(const std::wstring& text) { return encodeUtf8(text); }
+std::wstring fromUtf8(const std::string& text) { return decodeUtf8(text); }
+
+std::wstring configDirectory() {
+    const std::wstring base = envPath("XDG_CONFIG_HOME");
+    const std::wstring root = base.empty() ? homeDirectory() + L"/.config" : base;
+    const std::wstring directory = root + L"/ZuraPlayer";
+    makeDirectories(directory);
+    return directory;
+}
+
+std::wstring joinPath(const std::wstring& left, const std::wstring& right) {
+    if (left.empty()) return right;
+    if (right.empty()) return left;
+    std::wstring out = left;
+    if (out.back() != L'/') out.push_back(L'/');
+    out += right;
+    return out;
+}
+
+bool ensureDirectory(const std::wstring& path) { return makeDirectories(path); }
+
+bool fileExists(const std::wstring& path) {
+    if (path.empty()) return false;
+    struct stat info {};
+    return ::stat(encodeUtf8(path).c_str(), &info) == 0;
+}
+
+std::wstring fileName(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L'/');
+    return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+std::wstring extension(const std::wstring& path) {
+    const std::wstring name = fileName(path);
+    const size_t dot = name.find_last_of(L'.');
+    if (dot == std::wstring::npos || dot + 1 >= name.size()) return {};
+    std::wstring out = name.substr(dot);
+    for (wchar_t& ch : out) ch = wchar_t(std::tolower(int(ch)));
+    return out;
+}
+
+std::wstring parentPath(const std::wstring& path) {
+    const size_t slash = path.find_last_of(L'/');
+    if (slash == std::wstring::npos) return {};
+    if (slash == 0) return L"/";
+    return path.substr(0, slash);
+}
+
+std::wstring executablePath() {
+    std::vector<char> buffer(4096);
+    const ssize_t length = ::readlink("/proc/self/exe", buffer.data(), buffer.size() - 1);
+    if (length <= 0) return {};
+    buffer[size_t(length)] = '\0';
+    return fromBytes(buffer.data());
+}
+
+double monotonicSeconds() {
+    struct timespec ts {};
+    ::clock_gettime(CLOCK_MONOTONIC, &ts);
+    return double(ts.tv_sec) + double(ts.tv_nsec) / 1.0e9;
+}
+
+void fatalError(const std::wstring& message) {
+    const std::string text = encodeUtf8(message);
+    std::fprintf(stderr, "ZuraPlayer: %s\n", text.c_str());
+}
+
+bool revealInFileManager(const std::wstring& path) {
+    if (path.empty()) return false;
+    const bool directory = directoryExists(path);
+    const std::wstring target = directory ? path : parentPath(path);
+    if (target.empty()) return false;
+    return spawn({"xdg-open", encodeUtf8(target)});
+}
+
+bool openExternally(const std::wstring& path) {
+    if (path.empty()) return false;
+    return spawn({"xdg-open", encodeUtf8(path)});
+}
+
+double probeMediaDuration(const std::wstring& path) {
+    // TODO(M2): read the container duration with libavformat (already a
+    // dependency of libmpv) instead of shell metadata. Until then the playlist
+    // simply shows no length for files that have never been opened.
+    (void)path;
+    return 0.0;
+}
+
+bool supportsFileAssociation() { return true; }
+
+bool registerFileAssociations(const std::wstring& executablePath) {
+    if (executablePath.empty()) return false;
+
+    const std::wstring applicationDirectory = dataHome() + L"/applications";
+    if (!makeDirectories(applicationDirectory)) return false;
+
+    wchar_t entry[1024]{};
+    std::swprintf(entry, std::size(entry), kDesktopEntry, executablePath.c_str());
+
+    const std::wstring desktopPath = applicationDirectory + L"/zuraplayer.desktop";
+    std::FILE* file = std::fopen(encodeUtf8(desktopPath).c_str(), "wb");
+    if (!file) return false;
+    const std::string body = encodeUtf8(entry);
+    std::fwrite(body.data(), 1, body.size(), file);
+    std::fclose(file);
+    ::chmod(encodeUtf8(desktopPath).c_str(), 0755);
+
+    // Best effort: point the common video MIME types at us.
+    spawn({"xdg-mime", "default", "zuraplayer.desktop", "video/mp4"});
+    return true;
+}
+
+bool unregisterFileAssociations() {
+    const std::wstring desktopPath = desktopEntryPath();
+    if (desktopPath.empty()) return false;
+    return std::remove(encodeUtf8(desktopPath).c_str()) == 0;
+}
+
+bool areFileAssociationsRegistered() { return fileExists(desktopEntryPath()); }
+
+}  // namespace pal

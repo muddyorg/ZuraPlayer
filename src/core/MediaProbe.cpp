@@ -1,9 +1,5 @@
 #include "MediaProbe.h"
 
-#include <windows.h>
-#include <shobjidl.h>
-#include <wrl/client.h>
-
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -11,34 +7,7 @@
 #include <set>
 #include <thread>
 
-using Microsoft::WRL::ComPtr;
-
-namespace {
-
-// {64440490-4C8B-11D1-8B70-080036B11A03}, PID 3 = System.Media.Duration.
-// Declared locally so this file does not have to pull in propkey.h (which
-// requires initguid.h and clashes when included from several translation
-// units).
-const PROPERTYKEY kPkeyMediaDuration = {
-    {0x64440490, 0x4C8B, 0x11D1, {0x8B, 0x70, 0x08, 0x00, 0x36, 0xB1, 0x1A, 0x03}},
-    3};
-
-// System.Media.Duration is stored as a 100 ns tick count.
-double queryDuration(const std::wstring& path) {
-    ComPtr<IShellItem2> item;
-    if (FAILED(SHCreateItemFromParsingName(path.c_str(), nullptr,
-                                           IID_PPV_ARGS(&item)))) {
-        return 0.0;
-    }
-
-    ULONGLONG ticks = 0;
-    if (FAILED(item->GetUInt64(kPkeyMediaDuration, &ticks)) || ticks == 0) {
-        return 0.0;
-    }
-    return double(ticks) / 1.0e7;
-}
-
-}  // namespace
+#include "platform/Pal.h"
 
 struct MediaProbe::Impl {
     std::thread worker;
@@ -50,8 +19,6 @@ struct MediaProbe::Impl {
     bool stopping = false;
 
     void run() {
-        CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE);
-
         while (true) {
             std::wstring path;
             {
@@ -62,15 +29,15 @@ struct MediaProbe::Impl {
                 queue.pop_front();
             }
 
-            const double seconds = queryDuration(path);
+            // Windows: Shell property store (System.Media.Duration).
+            // Linux/macOS: container probe implemented behind the same call.
+            const double seconds = pal::probeMediaDuration(path);
 
             {
                 std::lock_guard<std::mutex> lock(mutex);
                 results[path] = seconds;
             }
         }
-
-        CoUninitialize();
     }
 };
 

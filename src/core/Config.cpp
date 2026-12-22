@@ -1,7 +1,5 @@
 #include "Config.h"
 
-#include <windows.h>
-
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
@@ -9,26 +7,13 @@
 #include <string>
 #include <utility>
 
+#include "platform/Pal.h"
+
 namespace {
 
-std::string toUtf8(const std::wstring& text) {
-    if (text.empty()) return {};
-    const int length = WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()),
-                                           nullptr, 0, nullptr, nullptr);
-    std::string out(size_t(length), '\0');
-    WideCharToMultiByte(CP_UTF8, 0, text.c_str(), int(text.size()), out.data(), length,
-                        nullptr, nullptr);
-    return out;
-}
+std::string toUtf8(const std::wstring& text) { return pal::toUtf8(text); }
 
-std::wstring fromUtf8(const std::string& text) {
-    if (text.empty()) return {};
-    const int length = MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()),
-                                           nullptr, 0);
-    std::wstring out(size_t(length), L'\0');
-    MultiByteToWideChar(CP_UTF8, 0, text.data(), int(text.size()), out.data(), length);
-    return out;
-}
+std::wstring fromUtf8(const std::string& text) { return pal::fromUtf8(text); }
 
 std::vector<std::string> split(const std::string& text, char separator) {
     std::vector<std::string> parts;
@@ -48,12 +33,8 @@ std::vector<std::string> split(const std::string& text, char separator) {
 }  // namespace
 
 std::wstring Config::defaultDirectory() {
-    wchar_t buffer[MAX_PATH]{};
-    const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);
-    if (length > 0 && length < MAX_PATH) {
-        return std::wstring(buffer) + L"\\ZuraPlayer";
-    }
-    return L".\\ZuraPlayer";
+    // Windows: %LOCALAPPDATA%\ZuraPlayer. Linux/macOS: XDG config home.
+    return pal::configDirectory();
 }
 
 void Config::ensureLoaded() {
@@ -66,8 +47,8 @@ void Config::load() {
     m_loaded = true;
 
     const std::wstring directory = defaultDirectory();
-    CreateDirectoryW(directory.c_str(), nullptr);
-    m_path = directory + L"\\config.ini";
+    pal::ensureDirectory(directory);
+    m_path = pal::joinPath(directory, L"config.ini");
 
     std::ifstream input(m_path, std::ios::binary);
     if (!input) return;
@@ -180,8 +161,8 @@ void Config::save() {
     ensureLoaded();
 
     const std::wstring directory = defaultDirectory();
-    CreateDirectoryW(directory.c_str(), nullptr);
-    if (m_path.empty()) m_path = directory + L"\\config.ini";
+    pal::ensureDirectory(directory);
+    if (m_path.empty()) m_path = pal::joinPath(directory, L"config.ini");
 
     std::ofstream output(m_path, std::ios::binary | std::ios::trunc);
     if (!output) return;
