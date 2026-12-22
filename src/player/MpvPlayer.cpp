@@ -8,6 +8,7 @@
 #include <mpv/render_d3d11.h>
 
 #include <algorithm>
+#include <cstdarg>
 #include <cstdio>
 #include <filesystem>
 #include <string>
@@ -15,6 +16,33 @@
 #include <cstring>
 
 namespace {
+
+std::wstring formatText(const wchar_t* format, ...) {
+    wchar_t buffer[512]{};
+    va_list args;
+    va_start(args, format);
+    _vsnwprintf_s(buffer, 512, _TRUNCATE, format, args);
+    va_end(args);
+    return buffer;
+}
+
+std::wstring win32ErrorText(DWORD code) {
+    wchar_t* buffer = nullptr;
+    const DWORD length = FormatMessageW(
+        FORMAT_MESSAGE_ALLOCATE_BUFFER | FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS,
+        nullptr, code, 0, reinterpret_cast<LPWSTR>(&buffer), 0, nullptr);
+    std::wstring text;
+    if (length && buffer) {
+        text.assign(buffer, length);
+        while (!text.empty() &&
+               (text.back() == L'\n' || text.back() == L'\r' || text.back() == L' ')) {
+            text.pop_back();
+        }
+    }
+    if (buffer) LocalFree(buffer);
+    if (text.empty()) text = L"Win32 error " + std::to_wstring(code);
+    return text;
+}
 
 std::string toUtf8(const std::wstring& text) {
     if (text.empty()) return {};
@@ -139,9 +167,9 @@ struct MpvPlayer::Api {
     p_free_node_contents free_node_contents = nullptr;
 };
 
-std::unique_ptr<MpvPlayer> MpvPlayer::create(void* d3dDevice) {
+std::unique_ptr<MpvPlayer> MpvPlayer::create(void* d3dDevice, std::wstring* error) {
     auto player = std::unique_ptr<MpvPlayer>(new MpvPlayer());
-    if (!player->initialize(d3dDevice)) {
+    if (!player->initialize(d3dDevice, error)) {
         return nullptr;
     }
     return player;
@@ -161,7 +189,7 @@ MpvPlayer::~MpvPlayer() {
     }
 }
 
-bool MpvPlayer::initialize(void* d3dDevice) {
+bool MpvPlayer::initialize(void* d3dDevice, std::wstring* error) {
     if (d3dDevice) {
         m_device = static_cast<ID3D11Device*>(d3dDevice);
     }
@@ -169,30 +197,46 @@ bool MpvPlayer::initialize(void* d3dDevice) {
     m_api = std::make_unique<Api>();
 
     const wchar_t* candidates[] = {L"libmpv-2.dll", L"mpv-2.dll", L"libmpv.dll"};
+    DWORD loadError = 0;
     for (const wchar_t* name : candidates) {
         m_api->module = LoadLibraryW(name);
         if (m_api->module) break;
+        loadError = GetLastError();
     }
     if (!m_api->module) {
+        if (error) {
+            const std::wstring detail = win32ErrorText(loadError);
+            *error = formatText(tr(Str::Error_MpvMissingDll), loadError, detail.c_str());
+        }
         return false;
     }
 
     HMODULE module = m_api->module;
-    const bool resolved =
-        resolve(module, m_api->create, "mpv_create") &&
-        resolve(module, m_api->initialize, "mpv_initialize") &&
-        resolve(module, m_api->set_option_string, "mpv_set_option_string") &&
-        resolve(module, m_api->set_property_string, "mpv_set_property_string") &&
-        resolve(module, m_api->get_property, "mpv_get_property") &&
-        resolve(module, m_api->set_property, "mpv_set_property") &&
-        resolve(module, m_api->command, "mpv_command") &&
-        resolve(module, m_api->wait_event, "mpv_wait_event") &&
-        resolve(module, m_api->terminate_destroy, "mpv_terminate_destroy") &&
-        resolve(module, m_api->free_memory, "mpv_free") &&
-        resolve(module, m_api->error_string, "mpv_error_string");
+    const char* missingSymbol = nullptr;
+    auto require = [&](auto& fn, const char* name) {
+        if (!missingSymbol && !resolve(module, fn, name)) {
+            missingSymbol = name;
+        }
+    };
+    require(m_api->create, "mpv_create");
+    require(m_api->initialize, "mpv_initialize");
+    require(m_api->set_option_string, "mpv_set_option_string");
+    require(m_api->set_property_string, "mpv_set_property_string");
+    require(m_api->get_property, "mpv_get_property");
+    require(m_api->set_property, "mpv_set_property");
+    require(m_api->command, "mpv_command");
+    require(m_api->wait_event, "mpv_wait_event");
+    require(m_api->terminate_destroy, "mpv_terminate_destroy");
+    require(m_api->free_memory, "mpv_free");
+    require(m_api->error_string, "mpv_error_string");
 
-    if (!resolved) {
+    if (missingSymbol) {
+        if (error) {
+            *error = formatText(tr(Str::Error_MpvMissingSymbol),
+                                fromUtf8(missingSymbol).c_str());
+        }
         FreeLibrary(module);
+        m_api->module = nullptr;
         m_api.reset();
         return false;
     }
@@ -207,6 +251,7 @@ bool MpvPlayer::initialize(void* d3dDevice) {
 
     m_mpv = m_api->create();
     if (!m_mpv) {
+        if (error) *error = tr(Str::Error_MpvCreateFailed);
         return false;
     }
 
@@ -225,7 +270,13 @@ bool MpvPlayer::initialize(void* d3dDevice) {
     m_api->set_option_string(m_mpv, "hdr-compute-peak", "yes");
     m_api->set_option_string(m_mpv, "audio-client-name", "ZuraPlayer");
 
-    if (m_api->initialize(m_mpv) < 0) {
+    const int initResult = m_api->initialize(m_mpv);
+    if (initResult < 0) {
+        if (error) {
+            const char* mpvError = m_api->error_string ? m_api->error_string(initResult) : nullptr;
+            const std::wstring detail = mpvError ? fromUtf8(mpvError) : std::wstring();
+            *error = formatText(tr(Str::Error_MpvInitFailed), initResult, detail.c_str());
+        }
         m_api->terminate_destroy(m_mpv);
         m_mpv = nullptr;
         return false;

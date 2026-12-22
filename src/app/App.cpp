@@ -81,6 +81,10 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
     desc.darkTitleBar = true;
 
     m_window = platform::createWindow();
+    // Created before the window so the WM_SIZE / WM_PAINT callbacks that fire
+    // during CreateWindowExW find a live object (ok() is false until init()).
+    m_renderer = gfx::createRenderer();
+    if (!m_window || !m_renderer) return false;
     if (!m_window->create(desc, *this)) return false;
 
     m_dpi = m_window->dpi();
@@ -88,12 +92,12 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
     int clientWidth = 0;
     int clientHeight = 0;
     m_window->clientSize(clientWidth, clientHeight);
-    if (!m_renderer.init(m_window->nativeHandle(), UINT(clientWidth), UINT(clientHeight),
-                         m_dpi)) {
+
+    if (!m_renderer->init(m_window->nativeHandle(), clientWidth, clientHeight, m_dpi)) {
         return false;
     }
 
-    m_ui.init(*m_renderer.painter());
+    m_ui.init(*m_renderer->painter());
     m_config.load();
     // Resolve the UI language before any text is created.
     if (!isValidLanguageTag(m_config.language)) m_config.language = L"auto";
@@ -111,7 +115,13 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
         restorePlaylist();
     }
 
-    m_player = createPlayer(m_renderer.device());
+    PlayerCreateResult created = createPlayer(m_renderer->videoDevice());
+    if (!created.player) {
+        m_startupError = created.error.empty() ? std::wstring(tr(Str::Error_StartupFailed))
+                                               : std::move(created.error);
+        return false;
+    }
+    m_player = std::move(created.player);
     m_player->setHardwareDecoding(HwDecMode(std::clamp(m_hwdecIndex, 0, 2)));
     if (!m_config.audioDevice.empty()) {
         m_player->setAudioDevice(m_config.audioDevice);
@@ -124,8 +134,8 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
     }
     applyPlayerSettings();
 
-    if (m_config.hdrEnabled && m_renderer.hdrAvailable()) {
-        if (m_renderer.setHdrEnabled(true)) {
+    if (m_config.hdrEnabled && m_renderer->hdrAvailable()) {
+        if (m_renderer->setHdrEnabled(true)) {
             m_player->setOutputFormat(PixelFormat::Rgb10A2);
         }
     }
@@ -188,7 +198,7 @@ void App::shutdown() {
     }
     savePlaylist();
     m_player.reset();
-    m_renderer.shutdown();
+    m_renderer->shutdown();
     if (m_window) m_window->destroy();
 }
 
@@ -288,8 +298,8 @@ void App::updateFrame(float dt) {
     m_state.subBackground = m_config.subtitleBackground;
     m_state.subBorder = m_config.subtitleBorder;
     m_state.resumeEnabled = m_config.resumeEnabled;
-    m_state.hdrAvailable = m_renderer.hdrAvailable();
-    m_state.hdrEnabled = m_renderer.hdrEnabled();
+    m_state.hdrAvailable = m_renderer->hdrAvailable();
+    m_state.hdrEnabled = m_renderer->hdrEnabled();
     m_state.associationRegistered = m_config.associationRegistered;
     m_state.settingsHover =
         m_settingsOpen ? m_ui.settingsHit(m_mouseDip.x, m_mouseDip.y) : SettingsAction::None;
@@ -541,13 +551,14 @@ void App::updateFrame(float dt) {
 }
 
 void App::renderFrame() {
+    if (!m_renderer) return;
     const VideoFrame frame = m_player ? m_player->videoFrame() : VideoFrame{};
-    m_renderer.render(m_state, frame, m_dpi, m_ui);
+    m_renderer->render(m_state, frame, m_dpi, m_ui);
 }
 
 void App::onResize(int width, int height) {
-    if (m_renderer.ok()) {
-        m_renderer.resize(UINT(width), UINT(height));
+    if (m_renderer && m_renderer->ok()) {
+        m_renderer->resize(width, height);
     }
 }
 
@@ -945,7 +956,7 @@ void App::stopPlayback() {
         saveResume();
     }
     m_player->stop();
-    m_renderer.clearVideo();
+    m_renderer->clearVideo();
 
     m_state.hasMedia = false;
     m_state.playing = false;
@@ -1622,7 +1633,7 @@ void App::resetAllSettings() {
         m_player->setSubtitleDelay(0.0);
         m_player->setAudioDelay(0.0);
     }
-    m_renderer.setHdrEnabled(false);
+    m_renderer->setHdrEnabled(false);
     m_config.save();
     showToast(tr(Str::Toast_SettingsReset));
 }
@@ -1838,8 +1849,8 @@ void App::buildContextMenu(float x, float y) {
     videoItems.push_back(
         leaf(tr(Str::Menu_Deinterlace), ContextAction::Deinterlace, hasMedia, m_deinterlace));
     videoItems.push_back(
-        leaf(tr(Str::HdrOutput), ContextAction::ToggleHdr, m_renderer.hdrAvailable(),
-             m_renderer.hdrEnabled()));
+        leaf(tr(Str::HdrOutput), ContextAction::ToggleHdr, m_renderer->hdrAvailable(),
+             m_renderer->hdrEnabled()));
     videoItems.push_back(
         leaf(tr(Str::Menu_Sharpen), ContextAction::VideoFilterToggle, hasMedia, m_sharpen, 0, true));
     videoItems.push_back(
@@ -2217,7 +2228,7 @@ void App::executeContextItem(const ContextMenuItem& item) {
                 setLanguageByTag(tag);
                 m_config.save();
                 // Rebuild text formats so the new language gets its lead font.
-                m_ui.init(*m_renderer.painter());
+                m_ui.init(*m_renderer->painter());
             }
             break;
         }
@@ -3171,9 +3182,9 @@ void App::handleSettingsAction(SettingsAction action) {
             openSettingsDropdown(SettingsAction::Channel);
             break;
         case SettingsAction::Hdr: {
-            if (!m_renderer.hdrAvailable()) break;
-            const bool next = !m_renderer.hdrEnabled();
-            if (m_renderer.setHdrEnabled(next)) {
+            if (!m_renderer->hdrAvailable()) break;
+            const bool next = !m_renderer->hdrEnabled();
+            if (m_renderer->setHdrEnabled(next)) {
                 m_config.hdrEnabled = next;
                 if (m_player) {
                     m_player->setOutputFormat(next ? PixelFormat::Rgb10A2

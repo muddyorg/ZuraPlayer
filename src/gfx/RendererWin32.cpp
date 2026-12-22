@@ -1,4 +1,4 @@
-#include "Renderer.h"
+#include "gfx/RendererWin32.h"
 
 #include "gfx/PainterD2D.h"
 
@@ -8,11 +8,13 @@
 
 #include <algorithm>
 
-bool Renderer::init(void* nativeWindow, UINT width, UINT height, float dpi) {
+namespace gfx {
+
+bool RendererWin32::init(void* nativeWindow, int width, int height, float dpi) {
     (void)dpi;
     m_hwnd = static_cast<HWND>(nativeWindow);
-    m_width = width ? width : 1;
-    m_height = height ? height : 1;
+    m_width = width > 0 ? width : 1;
+    m_height = height > 0 ? height : 1;
 
     if (!createDevice()) return false;
     if (!createSwapChains(m_width, m_height)) return false;
@@ -22,7 +24,7 @@ bool Renderer::init(void* nativeWindow, UINT width, UINT height, float dpi) {
     return true;
 }
 
-bool Renderer::createDevice() {
+bool RendererWin32::createDevice() {
     UINT flags = D3D11_CREATE_DEVICE_BGRA_SUPPORT;
 #ifdef _DEBUG
     flags |= D3D11_CREATE_DEVICE_DEBUG;
@@ -74,15 +76,15 @@ bool Renderer::createDevice() {
     return true;
 }
 
-bool Renderer::createSwapChains(UINT width, UINT height) {
+bool RendererWin32::createSwapChains(int width, int height) {
     m_width = width;
     m_height = height;
 
     if (!createVideoSwapChain(m_videoFormat)) return false;
 
     DXGI_SWAP_CHAIN_DESC1 desc{};
-    desc.Width = width;
-    desc.Height = height;
+    desc.Width = UINT(width);
+    desc.Height = UINT(height);
     desc.Format = m_format;
     desc.SampleDesc.Count = 1;
     desc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
@@ -100,7 +102,7 @@ bool Renderer::createSwapChains(UINT width, UINT height) {
     return true;
 }
 
-bool Renderer::createVideoSwapChain(DXGI_FORMAT format) {
+bool RendererWin32::createVideoSwapChain(DXGI_FORMAT format) {
     m_videoSwap.Reset();
 
     DXGI_SWAP_CHAIN_DESC1 desc{};
@@ -136,7 +138,7 @@ bool Renderer::createVideoSwapChain(DXGI_FORMAT format) {
     return true;
 }
 
-bool Renderer::setHdrEnabled(bool enabled) {
+bool RendererWin32::setHdrEnabled(bool enabled) {
     if (!m_ok || !m_hdrAvailable) return false;
 
     const DXGI_FORMAT format =
@@ -164,7 +166,7 @@ bool Renderer::setHdrEnabled(bool enabled) {
     return true;
 }
 
-void Renderer::clearVideo() {
+void RendererWin32::clearVideo() {
     m_gpuBitmap.Reset();
     m_gpuSource = nullptr;
     m_videoBitmap.Reset();
@@ -172,7 +174,7 @@ void Renderer::clearVideo() {
     m_videoHeight = 0;
 }
 
-bool Renderer::detectHdr() const {
+bool RendererWin32::detectHdr() const {
     if (!m_factory) return false;
 
     for (UINT adapterIndex = 0;; ++adapterIndex) {
@@ -196,7 +198,7 @@ bool Renderer::detectHdr() const {
     return false;
 }
 
-bool Renderer::createComposition() {
+bool RendererWin32::createComposition() {
     ComPtr<IDXGIDevice> dxgiDevice;
     if (FAILED(m_device.As(&dxgiDevice))) return false;
 
@@ -223,19 +225,19 @@ bool Renderer::createComposition() {
     return SUCCEEDED(m_compDevice->Commit());
 }
 
-void Renderer::resize(UINT width, UINT height) {
+void RendererWin32::resize(int width, int height) {
     if (!m_ok || width == 0 || height == 0) return;
     if (width == m_width && height == m_height) return;
 
-    m_videoSwap->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
-    m_uiSwap->ResizeBuffers(0, width, height, DXGI_FORMAT_UNKNOWN, 0);
+    m_videoSwap->ResizeBuffers(0, UINT(width), UINT(height), DXGI_FORMAT_UNKNOWN, 0);
+    m_uiSwap->ResizeBuffers(0, UINT(width), UINT(height), DXGI_FORMAT_UNKNOWN, 0);
 
     m_width = width;
     m_height = height;
     m_compDevice->Commit();
 }
 
-void Renderer::render(const UiState& state, const VideoFrame& video, float dpi, Ui& ui) {
+void RendererWin32::render(const UiState& state, const VideoFrame& video, float dpi, Ui& ui) {
     if (!m_ok || m_width == 0 || m_height == 0) return;
 
     const float widthDip = float(m_width) * 96.0f / dpi;
@@ -346,7 +348,7 @@ void Renderer::render(const UiState& state, const VideoFrame& video, float dpi, 
 
 // The UI draws through gfx::Painter; on Windows that is the Direct2D backend.
 // Rebuilt only if the device context underneath changes.
-gfx::Painter* Renderer::painter() {
+gfx::Painter* RendererWin32::painter() {
     if (!m_d2d || !m_dwrite) return nullptr;
     if (!m_painter || m_painterContext != m_d2d.Get()) {
         m_painter = gfx::createPainterD2D(m_d2d.Get(), m_dwrite.Get());
@@ -355,7 +357,7 @@ gfx::Painter* Renderer::painter() {
     return m_painter.get();
 }
 
-void Renderer::shutdown() {
+void RendererWin32::shutdown() {
     m_ok = false;
     m_painter.reset();
     m_painterContext = nullptr;
@@ -377,3 +379,9 @@ void Renderer::shutdown() {
     m_context.Reset();
     m_device.Reset();
 }
+
+std::unique_ptr<Renderer> createRenderer() {
+    return std::make_unique<RendererWin32>();
+}
+
+}  // namespace gfx

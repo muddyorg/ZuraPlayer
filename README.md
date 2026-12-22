@@ -24,7 +24,7 @@
 | GPU | 单一 D3D11 device |
 | 合成 | DirectComposition：两条 `CreateSwapChainForComposition` |
 | 2D | Direct2D 1.1 + DirectWrite |
-| 播放 | `IPlayer` 适配层；`MpvPlayer`（libmpv）与 `NullPlayer`（无依赖模拟） |
+| 播放 | `IPlayer` 适配层；`MpvPlayer`（libmpv，必需，缺失时启动报错退出；`NullPlayer` 仅作为无解码模拟保留，不再被使用） |
 | 视频 | **libmpv D3D11 render backend → 直接渲染进我们的 `ID3D11Texture2D`（零拷贝）**，`d3d11va` 硬解 |
 
 视频零拷贝链路：
@@ -90,7 +90,7 @@ vulkan-1.dll       Vulkan 加载器（libmpv 加载时是硬依赖，脚本会�
 - 系统要求 **Windows 10 1703+**（用到 D3D11 / Direct2D / DirectComposition）
 - `vulkan-1.dll` 只用于让 `libmpv` 成功加载；实际解码走 D3D11VA，没有 Vulkan 设备也能播放
 - 目标机若已有 1.1+ 的 Vulkan 加载器，可以删掉随包的 `vulkan-1.dll`
-- 若 `libmpv` 加载失败（例如缺 DLL），程序会自动退回 `NullPlayer`：界面可用，但不能播放
+- 若 `libmpv` 加载失败（例如缺 DLL），启动时会弹窗说明原因并退出，不会打开无法播放的空壳窗口
 
 ### 解决方案文件
 
@@ -103,7 +103,7 @@ CMake 的 VS18 生成器**直接产出 `.slnx`**：
 
 ## 启用真实播放
 
-默认使用 `NullPlayer`（3:45 模拟时间轴），无需任何第三方二进制即可运行和调试 UI。
+libmpv 是必需的播放后端，首次构建前需先拉取头文件与运行时（Windows 上缺失头文件会在 configure 阶段直接报错）。
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-mpv.ps1
@@ -208,7 +208,7 @@ ZuraPlayer.exe "D:\videos"          # 打开文件夹 → 收集视频进播放�
 
 > 播放列表（F6）和控制栏（F7）没有单独的一级菜单项，快捷键仍然有效；截图仍使用 `F2`。
 
-> 翻转、画面调节、锐化 / 降噪、声道等依赖 libmpv 的能力在 `NullPlayer` 下只提示、不改变画面。
+> 翻转、画面调节、锐化 / 降噪、声道等能力依赖 libmpv，在无 mpv 的环境下程序无法启动。
 
 内嵌字幕和外挂字幕由 libmpv 直接混入视频纹理；`sub-auto=fuzzy` 会自动加载同名外挂字幕。
 
@@ -281,7 +281,7 @@ ZuraPlayer.exe --unregister
 - **HDR 输出未在真实 HDR 显示器上验证**：代码已包含检测、`R10G10B10A2` 视频 swapchain 与 `DXGI_COLOR_SPACE_RGB_FULL_G2084_NONE_P2020`，但本机为 SDR，设置为"不可用"；HDR 片源默认走 tone-mapping
 - 未实现自动更新（需要发布渠道）
 - 字幕颜色为预设循环，非任意取色；字体为预设下拉列表
-- 画面调节、翻转、锐化 / 降噪、声道切换依赖 libmpv；`NullPlayer` 下只给出提示，不改变画面
+- 画面调节、翻转、锐化 / 降噪、声道切换依赖 libmpv
 - 标题栏为手动拖动，暂不支持 Aero Snap（拖到屏幕边缘吸附）；缩放边框仍走系统模态循环，缩放瞬间可能顿一下
 
 ## 路线图

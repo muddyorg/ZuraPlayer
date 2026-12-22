@@ -12,8 +12,6 @@ if(MSVC)
     set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 endif()
 
-option(ZURA_WITH_MPV "Build with the libmpv backend (requires third_party/mpv)" OFF)
-
 # IWindow backend. win32 is the native Windows shell; sdl is the portable one
 # (Linux, and a compile/run check for the abstraction on Windows).
 set(ZURA_WINDOW_BACKEND "win32" CACHE STRING "Window backend: win32 or sdl")
@@ -23,9 +21,17 @@ if(NOT WIN32 AND ZURA_WINDOW_BACKEND STREQUAL "win32")
 endif()
 message(STATUS "ZuraPlayer: window backend = ${ZURA_WINDOW_BACKEND}")
 
-# Auto-enable the mpv backend once the headers are present.
+# libmpv is the real playback backend; NullPlayer alone cannot play anything
+# (it only simulates a timeline). Require the headers on Windows so a fresh
+# checkout fails with an actionable message instead of silently building a UI
+# that cannot decode video, and keep the cache value truthful.
 if(EXISTS "${CMAKE_SOURCE_DIR}/third_party/mpv/include/mpv/client.h")
-    set(ZURA_WITH_MPV ON)
+    set(ZURA_WITH_MPV ON CACHE BOOL "Build with the libmpv backend (requires third_party/mpv)" FORCE)
+elseif(WIN32)
+    message(FATAL_ERROR
+        "未找到 third_party/mpv/include/mpv/client.h。请先运行 "
+        "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/fetch-mpv.ps1 "
+        "下载 libmpv 头文件和运行时，再重新配置。")
 endif()
 
 # ---------------------------------------------------------------------------
@@ -83,7 +89,9 @@ if(WIN32)
     list(APPEND ZURA_SHELL_SOURCES
         src/main.cpp
         src/app/App.cpp
-        src/gfx/Renderer.cpp
+        src/gfx/Renderer.h
+        src/gfx/RendererWin32.cpp
+        src/gfx/RendererWin32.h
         src/gfx/PainterD2D.cpp
         src/gfx/PainterD2D.h
         src/gfx/Painter.h

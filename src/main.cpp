@@ -6,6 +6,7 @@
 
 #include "app/App.h"
 #include "core/FileAssoc.h"
+#include "platform/Pal.h"
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     std::vector<std::wstring> arguments;
@@ -38,7 +39,8 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
     App app;
     if (!app.init(initialFiles)) {
-        MessageBoxW(nullptr, L"ZuraPlayer 启动失败。", L"ZuraPlayer", MB_ICONERROR | MB_OK);
+        const std::wstring error = app.startupError();
+        pal::fatalError(error.empty() ? L"ZuraPlayer 启动失败。" : error);
         return 1;
     }
 

@@ -6,6 +6,7 @@
 
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 
 #ifdef ZURA_WITH_MPV
@@ -16,16 +17,17 @@
 struct mpv_handle;
 struct mpv_render_context;
 
-// libmpv backend. The DLL is loaded at runtime (LoadLibrary) so the executable
-// builds and starts even when no libmpv binary is present; in that case
-// MpvPlayer::create() returns nullptr and the factory falls back to NullPlayer.
+// libmpv backend. The DLL is loaded at runtime (LoadLibrary) so compiling does
+// not need an import library; when it cannot be loaded, create() returns
+// nullptr and stores a user-facing reason in `error`, and startup is aborted.
 //
 // Video uses libmpv's D3D11 render backend: mpv renders decoded frames straight
 // into an ID3D11Texture2D on our device (zero copy, d3d11va hardware decode).
 // If that fails, it falls back to the software renderer and CPU BGRA frames.
 class MpvPlayer final : public IPlayer {
 public:
-    static std::unique_ptr<MpvPlayer> create(void* d3dDevice = nullptr);
+    static std::unique_ptr<MpvPlayer> create(void* d3dDevice = nullptr,
+                                             std::wstring* error = nullptr);
 
     ~MpvPlayer() override;
 
@@ -72,7 +74,7 @@ public:
 
 private:
     MpvPlayer() = default;
-    bool initialize(void* d3dDevice);
+    bool initialize(void* d3dDevice, std::wstring* error);
     void reloadSubtitleTrack();
     void updateVideo();
     void updateVideoD3D11();

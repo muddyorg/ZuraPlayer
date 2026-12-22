@@ -18,6 +18,8 @@ public:
     bool init(const std::vector<std::wstring>& initialFiles = {});
     int run();
     void shutdown();
+    // User-facing reason when init() returns false (empty if none was recorded).
+    [[nodiscard]] const std::wstring& startupError() const { return m_startupError; }
 
 private:
     // platform::WindowEvents
@@ -159,8 +161,9 @@ private:
 
     gfx::Point toDip(int x, int y) const;
 
+    std::wstring m_startupError;
     std::unique_ptr<platform::IWindow> m_window;
-    Renderer m_renderer;
+    std::unique_ptr<gfx::Renderer> m_renderer;
     Ui m_ui;
     std::unique_ptr<IPlayer> m_player;
 
