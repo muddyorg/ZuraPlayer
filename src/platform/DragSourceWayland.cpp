@@ -15,10 +15,12 @@
 #include <wayland-client.h>
 
 #include <poll.h>
+#include <sys/mman.h>
 #include <unistd.h>
 
 #include <algorithm>
 #include <cerrno>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <string>
@@ -40,6 +42,8 @@ struct WaylandDragState {
     wl_pointer* pointer = nullptr;
     wl_data_device_manager* manager = nullptr;
     wl_data_device* device = nullptr;
+    wl_compositor* compositor = nullptr;
+    wl_shm* shm = nullptr;
 
     bool haveSeat = false;
     bool haveManager = false;
@@ -123,6 +127,13 @@ void registryGlobal(void* data, wl_registry* registry, uint32_t name, const char
         s->manager = static_cast<wl_data_device_manager*>(
             wl_registry_bind(registry, name, &wl_data_device_manager_interface, bindVersion));
         s->managerVersion = bindVersion;
+    } else if (std::strcmp(interface, wl_compositor_interface.name) == 0 && !s->compositor) {
+        // Only used to create the drag icon surface; optional for drag-out.
+        const uint32_t bindVersion = std::max(1u, std::min(version, 4u));
+        s->compositor = static_cast<wl_compositor*>(
+            wl_registry_bind(registry, name, &wl_compositor_interface, bindVersion));
+    } else if (std::strcmp(interface, wl_shm_interface.name) == 0 && !s->shm) {
+        s->shm = static_cast<wl_shm*>(wl_registry_bind(registry, name, &wl_shm_interface, 1));
     }
 }
 
@@ -213,6 +224,178 @@ const wl_data_source_listener kSourceListener = {
     sourceAction,
 };
 
+// ------------------------------------------------------------- drag icon ----
+
+constexpr int kDragIconSize = 44;
+
+struct PremulColor {
+    float r = 0.0f;
+    float g = 0.0f;
+    float b = 0.0f;
+    float a = 0.0f;
+};
+
+void over(PremulColor& dst, float r, float g, float b, float a) {
+    const float inv = 1.0f - a;
+    dst.r = r * a + dst.r * inv;
+    dst.g = g * a + dst.g * inv;
+    dst.b = b * a + dst.b * inv;
+    dst.a = a + dst.a * inv;
+}
+
+// Signed distance to a rounded rectangle (negative inside).
+float roundRectDistance(float x, float y, float cx, float cy, float hx, float hy, float radius) {
+    const float qx = std::abs(x - cx) - (hx - radius);
+    const float qy = std::abs(y - cy) - (hy - radius);
+    const float dx = std::max(qx, 0.0f);
+    const float dy = std::max(qy, 0.0f);
+    return std::sqrt(dx * dx + dy * dy) + std::min(std::max(qx, qy), 0.0f) - radius;
+}
+
+float edge(float ax, float ay, float bx, float by, float px, float py) {
+    return (px - ax) * (by - ay) - (py - ay) * (bx - ax);
+}
+
+bool inPlayTriangle(float x, float y) {
+    const float e0 = edge(16.5f, 13.0f, 31.5f, 22.0f, x, y);
+    const float e1 = edge(31.5f, 22.0f, 16.5f, 31.0f, x, y);
+    const float e2 = edge(16.5f, 31.0f, 16.5f, 13.0f, x, y);
+    return (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f) ||
+           (e0 <= 0.0f && e1 <= 0.0f && e2 <= 0.0f);
+}
+
+// Draws a small rounded square badge with a blue ring and a white play glyph.
+// 4x4 supersampling gives anti-aliased edges; the result is premultiplied
+// ARGB8888 as Wayland shm buffers expect.
+void drawDragIcon(uint32_t* pixels, int size) {
+    constexpr int kSamples = 4;
+    const float center = static_cast<float>(size) * 0.5f;
+    for (int y = 0; y < size; ++y) {
+        for (int x = 0; x < size; ++x) {
+            PremulColor acc;
+            for (int sy = 0; sy < kSamples; ++sy) {
+                for (int sx = 0; sx < kSamples; ++sx) {
+                    const float px = static_cast<float>(x) + (sx + 0.5f) / kSamples;
+                    const float py = static_cast<float>(y) + (sy + 0.5f) / kSamples;
+                    PremulColor sample;
+                    if (roundRectDistance(px, py, center, center, 18.0f, 18.0f, 9.0f) <= 0.0f) {
+                        over(sample, 0.10f, 0.11f, 0.14f, 0.92f);
+                        if (roundRectDistance(px, py, center, center, 15.6f, 15.6f, 6.8f) > 0.0f) {
+                            over(sample, 0.36f, 0.62f, 1.0f, 1.0f);
+                        }
+                        if (inPlayTriangle(px, py)) {
+                            over(sample, 1.0f, 1.0f, 1.0f, 0.97f);
+                        }
+                    }
+                    acc.r += sample.r;
+                    acc.g += sample.g;
+                    acc.b += sample.b;
+                    acc.a += sample.a;
+                }
+            }
+            const float inv = 1.0f / static_cast<float>(kSamples * kSamples);
+            const auto toByte = [inv](float v) -> uint32_t {
+                return static_cast<uint32_t>(std::lround(std::clamp(v * inv, 0.0f, 1.0f) * 255.0f));
+            };
+            const uint32_t a = toByte(acc.a);
+            const uint32_t r = toByte(acc.r);
+            const uint32_t g = toByte(acc.g);
+            const uint32_t b = toByte(acc.b);
+            pixels[y * size + x] = (a << 24) | (r << 16) | (g << 8) | b;
+        }
+    }
+}
+
+void bufferRelease(void*, wl_buffer*) {}
+
+const wl_buffer_listener kBufferListener = {
+    bufferRelease,
+};
+
+struct DragIcon {
+    wl_surface* surface = nullptr;
+    wl_buffer* buffer = nullptr;
+    void* pixels = nullptr;
+    size_t bytes = 0;
+    int fd = -1;
+
+    ~DragIcon() { release(); }
+
+    void release() {
+        if (surface) {
+            wl_surface_destroy(surface);
+            surface = nullptr;
+        }
+        if (buffer) {
+            wl_buffer_destroy(buffer);
+            buffer = nullptr;
+        }
+        if (pixels) {
+            ::munmap(pixels, bytes);
+            pixels = nullptr;
+            bytes = 0;
+        }
+        if (fd >= 0) {
+            ::close(fd);
+            fd = -1;
+        }
+    }
+};
+
+// Creates the drag icon surface when the compositor supports wl_shm. Failure
+// is non-fatal: start_drag then uses a null icon (compositor cursor only).
+void createDragIcon(DragIcon& icon) {
+    if (!g.compositor || !g.shm) return;
+    const int size = kDragIconSize;
+    const int stride = size * 4;
+    const size_t bytes = static_cast<size_t>(stride) * size;
+    const int fd = ::memfd_create("zura-drag-icon", MFD_CLOEXEC);
+    if (fd < 0) return;
+    if (::ftruncate(fd, static_cast<off_t>(bytes)) != 0) {
+        ::close(fd);
+        return;
+    }
+    void* pixels = ::mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
+    if (pixels == MAP_FAILED) {
+        ::close(fd);
+        return;
+    }
+    drawDragIcon(static_cast<uint32_t*>(pixels), size);
+
+    wl_shm_pool* pool = wl_shm_create_pool(g.shm, fd, static_cast<int32_t>(bytes));
+    if (!pool) {
+        ::munmap(pixels, bytes);
+        ::close(fd);
+        return;
+    }
+    wl_buffer* buffer =
+        wl_shm_pool_create_buffer(pool, 0, size, size, stride, WL_SHM_FORMAT_ARGB8888);
+    wl_shm_pool_destroy(pool);
+    if (!buffer) {
+        ::munmap(pixels, bytes);
+        ::close(fd);
+        return;
+    }
+    wl_buffer_add_listener(buffer, &kBufferListener, nullptr);
+
+    wl_surface* surface = wl_compositor_create_surface(g.compositor);
+    if (!surface) {
+        wl_buffer_destroy(buffer);
+        ::munmap(pixels, bytes);
+        ::close(fd);
+        return;
+    }
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage(surface, 0, 0, size, size);
+    wl_surface_commit(surface);
+
+    icon.surface = surface;
+    icon.buffer = buffer;
+    icon.pixels = pixels;
+    icon.bytes = bytes;
+    icon.fd = fd;
+}
+
 void destroyState() {
     if (g.device) {
         wl_data_device_destroy(g.device);
@@ -229,6 +412,14 @@ void destroyState() {
     if (g.seat) {
         wl_seat_destroy(g.seat);
         g.seat = nullptr;
+    }
+    if (g.compositor) {
+        wl_compositor_destroy(g.compositor);
+        g.compositor = nullptr;
+    }
+    if (g.shm) {
+        wl_shm_destroy(g.shm);
+        g.shm = nullptr;
     }
     if (g.registry) {
         wl_registry_destroy(g.registry);
@@ -257,8 +448,8 @@ bool waylandDragInit(void* wlDisplay, void* wlSurface) {
     if (!g.registry) return false;
     wl_registry_add_listener(g.registry, &kRegistryListener, &g);
 
-    // First roundtrip receives the globals and binds seat + manager; the
-    // second receives the seat capabilities.
+    // First roundtrip receives the globals and binds seat + manager (+ optional
+    // compositor/shm for the drag icon); the second receives seat capabilities.
     if (wl_display_roundtrip(g.display) < 0 || wl_display_roundtrip(g.display) < 0) {
         destroyState();
         return false;
@@ -303,7 +494,9 @@ bool startFileDragWayland(const std::vector<std::wstring>& paths) {
         wl_data_source_set_actions(ctx.source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
     }
 
-    wl_data_device_start_drag(g.device, ctx.source, g.surface, nullptr, g.pressSerial);
+    DragIcon icon;
+    createDragIcon(icon);
+    wl_data_device_start_drag(g.device, ctx.source, g.surface, icon.surface, g.pressSerial);
     g.pressSerial = 0;
     wl_display_flush(g.display);
 
@@ -338,6 +531,8 @@ bool startFileDragWayland(const std::vector<std::wstring>& paths) {
     wl_data_source_destroy(ctx.source);
     ctx.source = nullptr;
     wl_display_dispatch_pending(g.display);
+    wl_display_flush(g.display);
+    icon.release();
     wl_display_flush(g.display);
     return ctx.finished;
 }
