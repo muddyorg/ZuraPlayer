@@ -352,24 +352,27 @@ if(NOT WIN32)
             DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
     install(FILES "${CMAKE_SOURCE_DIR}/assets/zuraplayer.png"
             DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
+    install(FILES "${CMAKE_SOURCE_DIR}/LICENSE"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/doc/zuraplayer")
 
     set(CPACK_PACKAGE_NAME "zuraplayer")
     set(CPACK_PACKAGE_VENDOR "ZuraPlayer")
     set(CPACK_PACKAGE_VERSION "0.5.0")
     set(CPACK_PACKAGE_CONTACT "ZuraPlayer")
+    set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_SOURCE_DIR}/LICENSE")
     set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Fast local video player")
     set(CPACK_PACKAGE_DESCRIPTION
         "ZuraPlayer is a lightweight local video player with a Skia-rendered UI and libmpv playback.")
 
     set(CPACK_DEBIAN_PACKAGE_SECTION "video")
     set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
-    set(CPACK_DEBIAN_PACKAGE_DEPENDS "fonts-noto-cjk")
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "fonts-noto-cjk, xdg-utils")
     set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
 
     set(CPACK_RPM_PACKAGE_LICENSE "Proprietary")
     set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
     set(CPACK_RPM_PACKAGE_SECTION "Applications/Multimedia")
-    set(CPACK_RPM_PACKAGE_REQUIRES "google-noto-sans-cjk-fonts")
+    set(CPACK_RPM_PACKAGE_REQUIRES "google-noto-sans-cjk-fonts, xdg-utils")
     set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
 
     set(CPACK_GENERATOR "DEB;RPM")

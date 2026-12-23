@@ -151,7 +151,7 @@ const wchar_t* const kDesktopEntry =
     L"Type=Application\n"
     L"Name=ZuraPlayer\n"
     L"Comment=Fast local video player\n"
-    L"Exec=\"%s\" %%f\n"
+    L"Exec=\"%ls\" %%f\n"
     L"Terminal=false\n"
     L"Categories=AudioVideo;Player;Video;\n"
     L"MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;"
@@ -500,8 +500,21 @@ bool registerFileAssociations(const std::wstring& executablePath) {
     std::fclose(file);
     ::chmod(encodeUtf8(desktopPath).c_str(), 0755);
 
-    // Best effort: point the common video MIME types at us.
-    spawn({"xdg-mime", "default", "zuraplayer.desktop", "video/mp4"});
+    // Best effort: point every declared video MIME type at us, then refresh
+    // the user desktop database when the helper is installed.
+    static const char* const kVideoMimeTypes[] = {
+        "video/mp4",       "video/x-matroska", "video/webm",    "video/x-msvideo",
+        "video/quicktime", "video/mpeg",        "video/ogg",     "video/x-flv",
+        "video/mp2t",
+    };
+    // xdg-mime rewrites mimeapps.list in $XDG_CONFIG_HOME; run it serially so
+    // concurrent writers cannot clobber each other's entries.
+    (void)configDirectory();
+    std::string ignored;
+    for (const char* mime : kVideoMimeTypes) {
+        runCapture({"xdg-mime", "default", "zuraplayer.desktop", mime}, ignored);
+    }
+    runCapture({"update-desktop-database", encodeUtf8(applicationDirectory)}, ignored);
     return true;
 }
 

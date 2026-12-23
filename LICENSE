@@ -1,0 +1,22 @@
+ZuraPlayer
+Copyright (c) 2026 ZuraPlayer. All rights reserved.
+
+This software and associated documentation files (the "Software") are
+proprietary. No part of the Software may be copied, modified, distributed,
+sublicensed, or used in any form without prior written permission from the
+copyright holder.
+
+Third-party components
+----------------------
+The Software uses or links against the following third-party components,
+each governed by its own license:
+
+- Skia (BSD-3-Clause), statically linked in the Linux build.
+- SDL3 (zlib License), statically linked in the Linux build.
+- Material Icons font (Apache License 2.0); see
+  assets/fonts/LICENSE-MaterialIcons.txt.
+- Noto Sans CJK fonts (SIL Open Font License 1.1), installed from the system
+  on Linux (fonts-noto-cjk / google-noto-sans-cjk-fonts).
+- libmpv / FFmpeg (LGPL/GPL as configured by the distribution), linked
+  dynamically from the system on Linux.
+- Windows system libraries (Direct2D, DirectWrite, DirectComposition, etc.).
