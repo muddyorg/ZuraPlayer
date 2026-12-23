@@ -395,6 +395,12 @@ bool MpvPlayer::initialize(void* videoDevice, std::wstring* error) {
     m_api->set_option_string(m_mpv, "tone-mapping", "auto");
     m_api->set_option_string(m_mpv, "hdr-compute-peak", "yes");
     m_api->set_option_string(m_mpv, "audio-client-name", "ZuraPlayer");
+#if !defined(_WIN32)
+    // App::run paces presentation at display refresh and RendererSkia swaps
+    // without waiting; mpv's blocking render_render() wait would double-pace
+    // (and can deadlock in this setup), so let the loop own display timing.
+    m_api->set_option_string(m_mpv, "video-timing-offset", "0");
+#endif
 
     const int initResult = m_api->initialize(m_mpv);
     if (initResult < 0) {

@@ -222,7 +222,9 @@ bool RendererSkia::init(void* nativeWindow, void* toolkitWindow, int width, int 
         return false;
     }
     SDL_GL_MakeCurrent(m_window, m_glContext);
-    SDL_GL_SetSwapInterval(1);
+    // IWindow::waitForVBlank() already paces App::run to the display refresh;
+    // blocking again inside SDL_GL_SwapWindow causes double-wait judder.
+    SDL_GL_SetSwapInterval(0);
 
     m_gl = std::make_unique<Gl>();
     if (!m_gl->loadAll()) return false;
