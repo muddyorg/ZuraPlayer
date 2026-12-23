@@ -365,7 +365,7 @@ void RendererSkia::uploadVideo(const VideoFrame& video) {
         m_videoTex = static_cast<GLuint>(reinterpret_cast<uintptr_t>(video.texture));
         m_videoWidth = video.width;
         m_videoHeight = video.height;
-        m_videoTopRowAtV0 = false;  // OpenGL FBO: row 0 is at the bottom.
+        m_videoTopRowAtV0 = true;  // mpv GL FBO (FLIP_Y=0): top row is at v=0.
         return;
     }
 
