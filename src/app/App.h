@@ -9,6 +9,7 @@
 #include "core/MediaProbe.h"
 
 #include "gfx/Renderer.h"
+#include "platform/MediaSession.h"
 #include "platform/Window.h"
 #include "player/IPlayer.h"
 #include "ui/Ui.h"
@@ -70,6 +71,8 @@ private:
     void seekRelative(double delta);
     void resumeOrPlay();
     void stopPlayback();
+    // Pushes playback state/metadata to the desktop media session (MPRIS).
+    void syncMediaSession();
     void toggleMute();
     void closeMedia();
     void cycleSpeed(int direction);
@@ -166,6 +169,7 @@ private:
     std::unique_ptr<gfx::Renderer> m_renderer;
     Ui m_ui;
     std::unique_ptr<IPlayer> m_player;
+    std::unique_ptr<platform::IMediaSession> m_mediaSession;
 
     float m_dpi = 96.0f;
     UiState m_state;

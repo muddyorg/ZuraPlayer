@@ -185,6 +185,8 @@ public:
     virtual bool create(const WindowDesc& desc, WindowEvents& events) = 0;
     virtual void destroy() = 0;
     virtual void show() = 0;
+    // Brings the window to the foreground and restores it when minimized.
+    virtual void raise() = 0;
     // Drains the native queue. Returns false once the window has closed.
     virtual bool pumpEvents() = 0;
     virtual void requestQuit() = 0;

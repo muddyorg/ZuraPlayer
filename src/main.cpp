@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "app/App.h"
+#include "platform/MediaSession.h"
 #include "platform/Pal.h"
 
 namespace {
@@ -27,6 +28,12 @@ int runApplication(const std::vector<std::wstring>& arguments) {
         if (argument.rfind(L"--", 0) != 0) {
             initialFiles.push_back(argument);
         }
+    }
+
+    // Single instance (Linux): hand files to the already-running instance and
+    // exit. A no-op returning false on Windows / without D-Bus support.
+    if (platform::forwardToRunningInstance(initialFiles)) {
+        return 0;
     }
 
     App app;

@@ -160,6 +160,73 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
         }
     }
 
+    m_mediaSession = platform::createMediaSession();
+    if (m_mediaSession) {
+        platform::IMediaSession::Callbacks callbacks;
+        callbacks.play = [this] {
+            if (!m_player) return;
+            if (m_state.hasMedia) {
+                if (m_player->snapshot().state != PlayState::Playing) m_player->play();
+            } else {
+                resumeOrPlay();
+            }
+        };
+        callbacks.pause = [this] {
+            if (m_player && m_state.hasMedia) m_player->pause();
+        };
+        callbacks.togglePause = [this] { resumeOrPlay(); };
+        callbacks.stop = [this] { stopPlayback(); };
+        callbacks.next = [this] { nextTrack(); };
+        callbacks.previous = [this] { prevTrack(); };
+        callbacks.seekRelative = [this](double delta) { seekRelative(delta); };
+        callbacks.seekAbsolute = [this](double seconds) {
+            if (!m_player || !m_state.hasMedia) return;
+            double target = std::max(0.0, seconds);
+            if (m_state.duration > 0.0) target = std::min(target, m_state.duration);
+            m_player->seek(target);
+            m_state.position = target;
+        };
+        callbacks.setVolume = [this](double volume) {
+            if (!m_player) return;
+            const double percent = std::clamp(volume, 0.0, 1.0) * 100.0;
+            m_player->setVolume(percent);
+            if (percent > 0.0 && m_player->snapshot().muted) m_player->setMuted(false);
+        };
+        callbacks.setRate = [this](double rate) {
+            if (m_player) m_player->setSpeed(std::clamp(rate, 0.25, 4.0));
+        };
+        callbacks.setLoop = [this](bool loop) { m_loopPlaylist = loop; };
+        callbacks.setShuffle = [this](bool shuffle) { m_shuffle = shuffle; };
+        callbacks.openFiles = [this](const std::vector<std::wstring>& files) {
+            if (files.empty()) return;
+            std::wstring folder;
+            std::vector<std::wstring> regular;
+            for (const auto& path : files) {
+                std::error_code ec;
+                if (std::filesystem::is_directory(pal::pathFromString(path), ec)) {
+                    folder = path;
+                    break;
+                }
+                regular.push_back(path);
+            }
+            if (!folder.empty()) {
+                scanFolder(folder);
+            } else if (regular.size() == 1) {
+                openSingleOrSeries(regular[0]);
+            } else if (!regular.empty()) {
+                openFiles(regular, 0);
+            }
+            if (m_window) m_window->raise();
+        };
+        callbacks.raise = [this] {
+            if (m_window) m_window->raise();
+        };
+        callbacks.quit = [this] {
+            if (m_window) m_window->requestQuit();
+        };
+        if (!m_mediaSession->init(callbacks)) m_mediaSession.reset();
+    }
+
     m_lastTick = pal::monotonicSeconds();
     srand(static_cast<unsigned>(m_lastTick));
 
@@ -181,6 +248,7 @@ int App::run() {
 
         if (m_player) m_player->tick();
         updateFrame(dt);
+        if (m_mediaSession) m_mediaSession->poll();
 
         if (!m_window->isMinimized()) {
             renderFrame();
@@ -196,6 +264,10 @@ void App::shutdown() {
         saveResume();
     }
     savePlaylist();
+    if (m_mediaSession) {
+        m_mediaSession->shutdown();
+        m_mediaSession.reset();
+    }
     m_player.reset();
     m_renderer->shutdown();
     if (m_window) m_window->destroy();
@@ -547,6 +619,52 @@ void App::updateFrame(float dt) {
                              hovering || m_drag != Drag::None || m_settingsOpen;
     ease(m_controlsAlpha, keepVisible ? 1.0f : 0.0f, 9.0f);
     m_state.controlsAlpha = m_controlsAlpha;
+
+    syncMediaSession();
+}
+
+void App::syncMediaSession() {
+    if (!m_mediaSession) return;
+
+    platform::SessionState session;
+    if (m_player) {
+        const PlayerSnapshot snap = m_player->snapshot();
+        switch (snap.state) {
+            case PlayState::Playing:
+                session.playback = platform::SessionPlaybackState::Playing;
+                break;
+            case PlayState::Paused:
+                session.playback = platform::SessionPlaybackState::Paused;
+                break;
+            default:
+                session.playback = platform::SessionPlaybackState::Stopped;
+                break;
+        }
+        session.volume = snap.muted ? 0.0 : snap.volume / 100.0;
+        session.rate = snap.speed;
+    }
+    session.position = m_state.position;
+    session.duration = m_state.duration;
+    session.loop = m_loopPlaylist;
+    session.shuffle = m_shuffle;
+    session.canPlay = m_state.hasMedia || !m_playlist.empty();
+    session.canPause = m_state.hasMedia;
+    session.canSeek = m_state.hasMedia;
+    session.canNext = !m_playlist.empty() &&
+                      (m_playlistIndex + 1 < static_cast<int>(m_playlist.size()) || m_loopPlaylist);
+    session.canPrevious = m_playlistIndex > 0;
+    m_mediaSession->updateState(session);
+
+    platform::SessionMetadata metadata;
+    metadata.hasMedia = m_state.hasMedia && !m_currentPath.empty();
+    if (metadata.hasMedia) {
+        metadata.path = m_currentPath;
+        metadata.title = m_state.title.empty()
+                             ? pal::pathToString(pal::pathFromString(m_currentPath).filename())
+                             : m_state.title;
+        metadata.duration = m_state.duration;
+    }
+    m_mediaSession->updateMetadata(metadata);
 }
 
 void App::renderFrame() {

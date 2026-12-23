@@ -195,6 +195,15 @@ void WindowSdl::show() {
     if (m_window) SDL_ShowWindow(m_window);
 }
 
+void WindowSdl::raise() {
+    if (!m_window) return;
+    if ((SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED) != 0) {
+        SDL_RestoreWindow(m_window);
+    }
+    SDL_ShowWindow(m_window);
+    SDL_RaiseWindow(m_window);
+}
+
 bool WindowSdl::pumpEvents() {
     if (!m_window) return false;
     if (m_quit) return false;

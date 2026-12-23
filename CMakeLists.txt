@@ -118,6 +118,8 @@ if(WIN32)
         src/platform/PalWin32.cpp
         src/platform/Window.h
         src/platform/Pal.h
+        src/platform/MediaSession.h
+        src/platform/MediaSessionStub.cpp
         src/core/FileAssoc.cpp
     )
     if(ZURA_WINDOW_BACKEND STREQUAL "sdl")
@@ -149,6 +151,9 @@ else()
         src/platform/DragSourceWayland.cpp
         src/platform/DragSourceWayland.h
         src/platform/DragPayload.h
+        src/platform/MediaSession.h
+        src/platform/MediaSessionStub.cpp
+        src/platform/MediaSessionMpris.cpp
         src/gfx/PainterSkia.cpp
         src/gfx/PainterSkia.h
         src/gfx/GLContext.h
@@ -307,6 +312,18 @@ if(NOT WIN32)
         if(AVFORMAT_FOUND)
             target_link_libraries(ZuraPlayer PRIVATE PkgConfig::AVFORMAT)
         endif()
+    endif()
+
+    # Optional: MPRIS desktop integration + single-instance hand-off over
+    # sd-bus (libsystemd). Without the headers the stub keeps the app portable.
+    if(PkgConfig_FOUND)
+        pkg_check_modules(LIBSYSTEMD QUIET IMPORTED_TARGET libsystemd)
+    endif()
+    if(TARGET PkgConfig::LIBSYSTEMD)
+        target_compile_definitions(ZuraPlayer PRIVATE ZURA_HAVE_MPRIS)
+        target_link_libraries(ZuraPlayer PRIVATE PkgConfig::LIBSYSTEMD)
+    else()
+        message(STATUS "libsystemd 未找到：跳过 MPRIS / 单实例桌面集成")
     endif()
 
     # Bundled Material Icons font for ui::kIconFontFamily (RendererSkia loads it

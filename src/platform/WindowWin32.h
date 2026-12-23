@@ -18,6 +18,7 @@ public:
     bool create(const WindowDesc& desc, WindowEvents& events) override;
     void destroy() override;
     void show() override;
+    void raise() override;
     bool pumpEvents() override;
     void requestQuit() override;
     void waitForVBlank() override;

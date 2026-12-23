@@ -190,6 +190,16 @@ void WindowWin32::show() {
     UpdateWindow(m_hwnd);
 }
 
+void WindowWin32::raise() {
+    if (!m_hwnd) return;
+    if (IsIconic(m_hwnd)) {
+        ShowWindow(m_hwnd, SW_RESTORE);
+    } else {
+        ShowWindow(m_hwnd, SW_SHOW);
+    }
+    SetForegroundWindow(m_hwnd);
+}
+
 bool WindowWin32::pumpEvents() {
     if (!m_hwnd) return false;
     MSG message{};
