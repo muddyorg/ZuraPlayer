@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -36,6 +37,12 @@ std::wstring fileName(const std::wstring& path);
 // Lower-case extension including the dot, or empty.
 std::wstring extension(const std::wstring& path);
 std::wstring parentPath(const std::wstring& path);
+// Locale-independent wstring <-> std::filesystem::path conversion. On Windows
+// the wide string is native UTF-16; on POSIX it is UTF-8 (std::filesystem's
+// implicit wchar_t conversion uses the C++ global locale and throws on any
+// non-ASCII path when that locale is "C").
+std::filesystem::path pathFromString(const std::wstring& path);
+std::wstring pathToString(const std::filesystem::path& path);
 // Case-insensitive comparison, matching how the OS treats file names.
 bool equalsIgnoreCase(const std::wstring& left, const std::wstring& right);
 // Explorer-style ordering ("ep 2" before "ep 10").

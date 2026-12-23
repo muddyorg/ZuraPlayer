@@ -11,7 +11,7 @@ bool NullPlayer::open(const std::wstring& path) {
     m_snap.duration = 225.0;
     m_snap.volume = 100.0;
     m_snap.speed = m_speed;
-    m_snap.title = std::filesystem::path(path).filename().wstring();
+    m_snap.title = pal::pathToString(pal::pathFromString(path).filename());
     m_snap.state = PlayState::Paused;
     m_last = pal::monotonicSeconds();
     return true;

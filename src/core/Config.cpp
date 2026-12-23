@@ -19,11 +19,7 @@ std::wstring fromUtf8(const std::string& text) { return pal::fromUtf8(text); }
 // Paths stay std::wstring across the app; stream constructors need the native
 // narrow form on POSIX (UTF-8) and the wide form on Windows (UTF-16).
 std::filesystem::path streamPath(const std::wstring& path) {
-#if defined(_WIN32)
-    return std::filesystem::path(path);
-#else
-    return std::filesystem::path(toUtf8(path));
-#endif
+    return pal::pathFromString(path);
 }
 
 std::vector<std::string> split(const std::string& text, char separator) {

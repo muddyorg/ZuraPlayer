@@ -3,6 +3,8 @@
 #include <shellapi.h>
 #endif
 
+#include <clocale>
+#include <locale>
 #include <string>
 #include <vector>
 
@@ -58,6 +60,14 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 }
 #else
 int main(int argc, char** argv) {
+    // Match the process locale to the environment (usually C.UTF-8) so libc /
+    // toolkit / std::filesystem narrow conversions behave as expected.
+    std::setlocale(LC_ALL, "");
+    try {
+        std::locale::global(std::locale(""));
+    } catch (...) {
+        // Unsupported locale in the environment: keep the classic locale.
+    }
     std::vector<std::wstring> arguments;
     for (int i = 1; i < argc; ++i) {
         if (argv[i] && argv[i][0]) {

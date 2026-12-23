@@ -75,7 +75,7 @@ std::vector<std::wstring> findSeriesFiles(const std::wstring& path) {
     std::vector<std::wstring> result;
     std::error_code ec;
 
-    const std::filesystem::path target(path);
+    const std::filesystem::path target = pal::pathFromString(path);
     const std::filesystem::path folder = target.parent_path();
 
     if (folder.empty() || !std::filesystem::is_directory(folder, ec)) {
@@ -83,8 +83,8 @@ std::vector<std::wstring> findSeriesFiles(const std::wstring& path) {
         return result;
     }
 
-    const std::wstring extension = toLower(target.extension().wstring());
-    const std::wstring key = seriesKey(target.stem().wstring());
+    const std::wstring extension = toLower(pal::pathToString(target.extension()));
+    const std::wstring key = seriesKey(pal::pathToString(target.stem()));
     const bool groupByFolder = key.empty();
 
     for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
@@ -92,13 +92,13 @@ std::vector<std::wstring> findSeriesFiles(const std::wstring& path) {
         if (!entry.is_regular_file(ec)) continue;
 
         const std::filesystem::path& candidate = entry.path();
-        if (toLower(candidate.extension().wstring()) != extension) continue;
+        if (toLower(pal::pathToString(candidate.extension())) != extension) continue;
 
-        if (!groupByFolder && seriesKey(candidate.stem().wstring()) != key) {
+        if (!groupByFolder && seriesKey(pal::pathToString(candidate.stem())) != key) {
             continue;
         }
 
-        result.push_back(candidate.wstring());
+        result.push_back(pal::pathToString(candidate));
     }
 
     std::sort(result.begin(), result.end(),

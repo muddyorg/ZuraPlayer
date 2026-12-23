@@ -24,7 +24,7 @@ using theme::kAccentNames;
 int ClampInt(int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); }
 
 std::wstring baseName(const std::wstring& path) {
-    return std::filesystem::path(path).filename().wstring();
+    return pal::pathToString(pal::pathFromString(path).filename());
 }
 
 // A file watched past this fraction is treated as finished when the user
@@ -144,7 +144,7 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
         std::vector<std::wstring> files;
         for (const auto& path : initialFiles) {
             std::error_code ec;
-            if (std::filesystem::is_directory(path, ec)) {
+            if (std::filesystem::is_directory(pal::pathFromString(path), ec)) {
                 folder = path;
                 break;
             }
@@ -215,7 +215,7 @@ void App::restorePlaylist() {
 
     std::error_code ec;
     for (const auto& path : m_config.playlist) {
-        if (std::filesystem::is_regular_file(path, ec)) {
+        if (std::filesystem::is_regular_file(pal::pathFromString(path), ec)) {
             existing.push_back(path);
         }
     }
@@ -325,7 +325,7 @@ void App::updateFrame(float dt) {
     m_state.playlist.clear();
     m_state.playlist.reserve(m_playlist.size());
     for (const auto& path : m_playlist) {
-        m_state.playlist.push_back(std::filesystem::path(path).filename().wstring());
+        m_state.playlist.push_back(pal::pathToString(pal::pathFromString(path).filename()));
     }
     m_state.playlistSelected.clear();
     m_state.playlistSelected.reserve(m_playlist.size());
@@ -1104,7 +1104,7 @@ void App::openRecentIndex(int index) {
 
     const std::wstring path = m_config.recent[size_t(index)];
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
+    if (!std::filesystem::is_regular_file(pal::pathFromString(path), ec)) {
         showToast(tr(Str::Toast_FileMissing));
         return;
     }
@@ -1116,7 +1116,7 @@ void App::openFavoriteIndex(int index) {
 
     const std::wstring path = m_config.favorites[size_t(index)];
     std::error_code ec;
-    if (!std::filesystem::is_regular_file(path, ec)) {
+    if (!std::filesystem::is_regular_file(pal::pathFromString(path), ec)) {
         showToast(tr(Str::Toast_FileMissing));
         return;
     }
@@ -2814,7 +2814,7 @@ void App::onDropFiles(const std::vector<std::wstring>& dropped, int dropX, int d
 
     for (const auto& path : dropped) {
         std::error_code ec;
-        if (std::filesystem::is_directory(path, ec)) {
+        if (std::filesystem::is_directory(pal::pathFromString(path), ec)) {
             folders.emplace_back(path);
         } else if (isSubtitleFile(path)) {
             m_player->loadSubtitle(path);
@@ -2857,7 +2857,8 @@ void App::onDropFiles(const std::vector<std::wstring>& dropped, int dropX, int d
 }
 
 bool App::isSubtitleFile(const std::wstring& path) {
-    std::wstring ext = std::filesystem::path(path).extension().wstring();
+    std::wstring ext =
+        pal::pathToString(pal::pathFromString(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](wchar_t c) { return wchar_t(std::towlower(c)); });
     return ext == L".srt" || ext == L".ass" || ext == L".ssa" || ext == L".vtt" ||
@@ -2865,7 +2866,8 @@ bool App::isSubtitleFile(const std::wstring& path) {
 }
 
 bool App::isVideoFile(const std::wstring& path) {
-    std::wstring ext = std::filesystem::path(path).extension().wstring();
+    std::wstring ext =
+        pal::pathToString(pal::pathFromString(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(),
                    [](wchar_t c) { return wchar_t(std::towlower(c)); });
 
@@ -3255,13 +3257,14 @@ void App::openFolderDialog() {
 
 void App::collectVideos(const std::wstring& folder, std::vector<std::wstring>& out) const {
     std::error_code ec;
-    std::filesystem::recursive_directory_iterator it(folder, ec);
+    std::filesystem::recursive_directory_iterator it(pal::pathFromString(folder), ec);
     const std::filesystem::recursive_directory_iterator end;
 
     while (!ec && it != end && out.size() < 5000) {
         std::error_code entryEc;
-        if (it->is_regular_file(entryEc) && isVideoFile(it->path().wstring())) {
-            out.push_back(it->path().wstring());
+        if (it->is_regular_file(entryEc) &&
+            isVideoFile(pal::pathToString(it->path()))) {
+            out.push_back(pal::pathToString(it->path()));
         }
         it.increment(ec);
     }

@@ -354,6 +354,14 @@ std::wstring extension(const std::wstring& path) {
     return out;
 }
 
+std::filesystem::path pathFromString(const std::wstring& path) {
+    return std::filesystem::path(encodeUtf8(path));
+}
+
+std::wstring pathToString(const std::filesystem::path& path) {
+    return decodeUtf8(path.native());
+}
+
 std::wstring parentPath(const std::wstring& path) {
     const size_t slash = path.find_last_of(L'/');
     if (slash == std::wstring::npos) return {};

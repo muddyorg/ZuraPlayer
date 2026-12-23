@@ -472,7 +472,7 @@ bool MpvPlayer::open(const std::wstring& path) {
     m_snap.state = PlayState::Opening;
     m_snap.duration = 0.0;
     if (m_snap.volume <= 0.0) m_snap.volume = 100.0;
-    m_snap.title = std::filesystem::path(path).filename().wstring();
+    m_snap.title = pal::pathToString(pal::pathFromString(path).filename());
     return true;
 }
 
