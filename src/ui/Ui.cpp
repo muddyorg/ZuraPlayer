@@ -1,4 +1,5 @@
 #include "Ui.h"
+#include "Icons.h"
 #include "Theme.h"
 #include "core/Strings.h"
 
@@ -47,8 +48,8 @@ void Ui::init(gfx::Painter& painter) {
     const wchar_t* ui = uiFontFamily();
     make(ui, gfx::FontWeight::Normal, theme::fsBody, gfx::TextAlign::Left, m_fmtBody);
     make(ui, gfx::FontWeight::Normal, theme::fsSmall, gfx::TextAlign::Left, m_fmtSmall);
-    make(L"Segoe MDL2 Assets", gfx::FontWeight::Normal, theme::fsIcon, gfx::TextAlign::Center, m_fmtIcon);
-    make(L"Segoe MDL2 Assets", gfx::FontWeight::Normal, theme::fsIconSmall, gfx::TextAlign::Center, m_fmtIconSmall);
+    make(ui::kIconFontFamily, gfx::FontWeight::Normal, theme::fsIcon, gfx::TextAlign::Center, m_fmtIcon);
+    make(ui::kIconFontFamily, gfx::FontWeight::Normal, theme::fsIconSmall, gfx::TextAlign::Center, m_fmtIconSmall);
     make(ui, gfx::FontWeight::SemiBold, theme::fsTitle, gfx::TextAlign::Center, m_fmtTitle);
     make(L"Palatino Linotype", gfx::FontWeight::Bold, theme::fsBrand,
          gfx::TextAlign::Center, m_fmtBrand);
@@ -361,7 +362,7 @@ void Ui::drawTitleBar(gfx::Painter& p, const UiState& s) {
 
         std::unique_ptr<gfx::Brush> markGlyph;
         markGlyph = m_painter->createSolidBrush(theme::rgb(m_accent, 0.96f));
-        m_painter->drawText(L"\uE768", *m_fmtIconSmall, markRect, *markGlyph, false);
+        m_painter->drawText(ui::iconGlyph(ui::Icon::Play), *m_fmtIconSmall, markRect, *markGlyph, false);
     }
 
     const std::wstring title =
@@ -386,9 +387,11 @@ void Ui::drawTitleBar(gfx::Painter& p, const UiState& s) {
         m_painter->drawText(glyph, *m_fmtIconSmall, rect, *icon, false);
     };
 
-    drawButton(m_titleMinRect, L"\uE921", s.hoverMinimize, false);
-    drawButton(m_titleMaxRect, s.maximized ? L"\uE923" : L"\uE922", s.hoverMaximize, false);
-    drawButton(m_titleCloseRect, L"\uE8BB", s.hoverClose, true);
+    drawButton(m_titleMinRect, ui::iconGlyph(ui::Icon::Minimize), s.hoverMinimize, false);
+    drawButton(m_titleMaxRect,
+               ui::iconGlyph(s.maximized ? ui::Icon::Restore : ui::Icon::Maximize),
+               s.hoverMaximize, false);
+    drawButton(m_titleCloseRect, ui::iconGlyph(ui::Icon::Close), s.hoverClose, true);
 }
 
 void Ui::drawSettings(gfx::Painter& p, const UiState& s) {
@@ -426,7 +429,7 @@ void Ui::drawSettings(gfx::Painter& p, const UiState& s) {
         }
         std::unique_ptr<gfx::Brush> glyph;
         glyph = m_painter->createSolidBrush(theme::rgb(theme::text, 0.80f * a));
-        m_painter->drawText(L"\uE8BB", *m_fmtIcon, m_settingsClose, *glyph, false);
+        m_painter->drawText(ui::iconGlyph(ui::Icon::Close), *m_fmtIcon, m_settingsClose, *glyph, false);
     }
 
     const float cardCenterX = (m_settingsRect.left + m_settingsRect.right) * 0.5f;
@@ -466,7 +469,7 @@ void Ui::drawSettings(gfx::Painter& p, const UiState& s) {
         // Combo-box affordance.
         std::unique_ptr<gfx::Brush> chevron;
         chevron = m_painter->createSolidBrush(theme::rgb(theme::textDim, 0.85f * a));
-        m_painter->drawText(L"\uE70D", *m_fmtIconSmall, ui::RectF(rect.right - 24.0f, rect.top, rect.right - 6.0f,
+        m_painter->drawText(ui::iconGlyph(ui::Icon::ChevronDown), *m_fmtIconSmall, ui::RectF(rect.right - 24.0f, rect.top, rect.right - 6.0f,
                                    rect.bottom), *chevron, false);
     };
 
@@ -824,12 +827,14 @@ void Ui::drawBar(gfx::Painter& p, const UiState& s) {
                             *icon, false);
     };
 
-    drawTransport(m_prevRect, L"\uE892", 14.0f, 0, false);
-    drawTransport(m_backRect, L"\uE72B", 14.0f, 1, false);
-    drawTransport(m_playRect, s.playing ? L"\uE769" : L"\uE768", m_playRadius, 2, true);
-    drawTransport(m_fwdRect, L"\uE72A", 14.0f, 3, false);
-    drawTransport(m_nextRect, L"\uE893", 14.0f, 4, false);
-    drawTransport(m_stopRect, L"\uE71A", 14.0f, 5, false);
+    drawTransport(m_prevRect, ui::iconGlyph(ui::Icon::Previous), 14.0f, 0, false);
+    drawTransport(m_backRect, ui::iconGlyph(ui::Icon::Rewind), 14.0f, 1, false);
+    drawTransport(m_playRect,
+                  ui::iconGlyph(s.playing ? ui::Icon::Pause : ui::Icon::Play),
+                  m_playRadius, 2, true);
+    drawTransport(m_fwdRect, ui::iconGlyph(ui::Icon::Forward), 14.0f, 3, false);
+    drawTransport(m_nextRect, ui::iconGlyph(ui::Icon::Next), 14.0f, 4, false);
+    drawTransport(m_stopRect, ui::iconGlyph(ui::Icon::Stop), 14.0f, 5, false);
 
     // Timeline.
     const float timelineY = m_barTop + 19.0f;
@@ -914,7 +919,8 @@ void Ui::drawBar(gfx::Painter& p, const UiState& s) {
     {
         std::unique_ptr<gfx::Brush> brush;
         brush = m_painter->createSolidBrush(theme::rgb(theme::text, (0.55f + 0.35f * s.hoverMute) * a));
-        const wchar_t* glyph = (s.muted || s.volume <= 0.5) ? L"\uE74F" : L"\uE767";
+        const wchar_t* glyph = ui::iconGlyph((s.muted || s.volume <= 0.5) ? ui::Icon::VolumeOff
+                                                                         : ui::Icon::VolumeUp);
         m_painter->drawText(glyph, *m_fmtIcon, ui::RectF(muteCx - 13.0f, cy - 13.0f, muteCx + 13.0f, cy + 13.0f), *brush, false);
     }
 
@@ -944,7 +950,7 @@ void Ui::drawBar(gfx::Painter& p, const UiState& s) {
     {
         std::unique_ptr<gfx::Brush> brush;
         brush = m_painter->createSolidBrush(theme::rgb(theme::text, (0.55f + 0.35f * s.hoverSettings) * a));
-        m_painter->drawText(L"\uE713", *m_fmtIcon, ui::RectF(gearCx - 13.0f, cy - 13.0f, gearCx + 13.0f, cy + 13.0f), *brush, false);
+        m_painter->drawText(ui::iconGlyph(ui::Icon::Settings), *m_fmtIcon, ui::RectF(gearCx - 13.0f, cy - 13.0f, gearCx + 13.0f, cy + 13.0f), *brush, false);
     }
 
     // Playlist toggle.
@@ -952,7 +958,7 @@ void Ui::drawBar(gfx::Painter& p, const UiState& s) {
     {
         std::unique_ptr<gfx::Brush> brush;
         brush = m_painter->createSolidBrush(theme::rgb(theme::text, (0.55f + 0.35f * s.hoverPlaylist) * a));
-        m_painter->drawText(L"\uE8FD", *m_fmtIcon, ui::RectF(playlistCx - 13.0f, cy - 13.0f, playlistCx + 13.0f, cy + 13.0f), *brush, false);
+        m_painter->drawText(ui::iconGlyph(ui::Icon::Playlist), *m_fmtIcon, ui::RectF(playlistCx - 13.0f, cy - 13.0f, playlistCx + 13.0f, cy + 13.0f), *brush, false);
     }
 
     // Fullscreen.
@@ -960,7 +966,7 @@ void Ui::drawBar(gfx::Painter& p, const UiState& s) {
     {
         std::unique_ptr<gfx::Brush> brush;
         brush = m_painter->createSolidBrush(theme::rgb(theme::text, (0.55f + 0.35f * s.hoverFullscreen) * a));
-        m_painter->drawText(L"\uE740", *m_fmtIcon, ui::RectF(fullCx - 13.0f, cy - 13.0f, fullCx + 13.0f, cy + 13.0f), *brush, false);
+        m_painter->drawText(ui::iconGlyph(ui::Icon::Fullscreen), *m_fmtIcon, ui::RectF(fullCx - 13.0f, cy - 13.0f, fullCx + 13.0f, cy + 13.0f), *brush, false);
     }
 }
 
@@ -1281,7 +1287,7 @@ void Ui::drawContextMenu(gfx::Painter& p, const UiState& s) {
         if (item.checked) {
             std::unique_ptr<gfx::Brush> check;
             check = m_painter->createSolidBrush(theme::rgb(m_accentHi, 0.95f));
-            m_painter->drawText(L"\uE73E", *m_fmtIconSmall, ui::RectF(rect.left + 4.0f, rect.top, rect.left + 22.0f,
+            m_painter->drawText(ui::iconGlyph(ui::Icon::Check), *m_fmtIconSmall, ui::RectF(rect.left + 4.0f, rect.top, rect.left + 22.0f,
                                        rect.bottom), *check, false);
         }
 
@@ -1300,7 +1306,7 @@ void Ui::drawContextMenu(gfx::Painter& p, const UiState& s) {
         if (item.hasChildren()) {
             std::unique_ptr<gfx::Brush> arrow;
             arrow = m_painter->createSolidBrush(theme::rgb(theme::text, 0.55f));
-            m_painter->drawText(L"\uE76C", *m_fmtIconSmall, ui::RectF(rect.right - 24.0f, rect.top, rect.right - 4.0f,
+            m_painter->drawText(ui::iconGlyph(ui::Icon::ChevronRight), *m_fmtIconSmall, ui::RectF(rect.right - 24.0f, rect.top, rect.right - 4.0f,
                                        rect.bottom), *arrow, false);
         } else if (!item.shortcut.empty()) {
             std::unique_ptr<gfx::Brush> hint;

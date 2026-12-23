@@ -17,6 +17,7 @@
 
 #include "gfx/GLContext.h"
 #include "gfx/PainterSkia.h"
+#include "platform/Pal.h"
 
 #include "include/core/SkCanvas.h"
 #include "include/core/SkColor.h"
@@ -25,6 +26,8 @@
 #include "include/core/SkPixmap.h"
 #include "include/core/SkSurface.h"
 #if defined(__linux__)
+#include <fontconfig/fontconfig.h>
+
 #include "include/ports/SkFontMgr_fontconfig.h"
 #include "include/ports/SkFontScanner_FreeType.h"
 #endif
@@ -230,7 +233,24 @@ bool RendererSkia::init(void* nativeWindow, void* toolkitWindow, int width, int 
     m_glContextInfo->userdata = nullptr;
 
 #if defined(__linux__)
-    m_fontManager = SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType());
+    // Register the bundled Material Icons font in our own fontconfig config so
+    // ui::kIconFontFamily resolves on Linux (Windows ships Segoe MDL2 Assets).
+    FcConfig* fc = FcInitLoadConfigAndFonts();
+    if (fc) {
+        const std::wstring fontPath = pal::joinPath(
+            pal::parentPath(pal::executablePath()), L"fonts/MaterialIcons-Regular.ttf");
+        const std::string fontUtf8 = pal::toUtf8(fontPath);
+        if (pal::fileExists(fontPath)) {
+            if (!FcConfigAppFontAddFile(fc, reinterpret_cast<const FcChar8*>(fontUtf8.c_str()))) {
+                std::fprintf(stderr, "RendererSkia: failed to register icon font %s\n",
+                             fontUtf8.c_str());
+            }
+        } else {
+            std::fprintf(stderr, "RendererSkia: icon font not found at %s\n", fontUtf8.c_str());
+        }
+    }
+    // SkFontMgr_New_FontConfig takes ownership of fc.
+    m_fontManager = SkFontMgr_New_FontConfig(fc, SkFontScanner_Make_FreeType());
 #endif
 
     if (!recreateTargets(m_width, m_height)) return false;

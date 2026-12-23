@@ -280,6 +280,15 @@ if(NOT WIN32)
             target_link_libraries(ZuraPlayer PRIVATE PkgConfig::AVFORMAT)
         endif()
     endif()
+
+    # Bundled Material Icons font for ui::kIconFontFamily (RendererSkia loads it
+    # from <exe dir>/fonts at runtime).
+    add_custom_command(TARGET ZuraPlayer POST_BUILD
+        COMMAND ${CMAKE_COMMAND} -E copy_directory
+                "${CMAKE_SOURCE_DIR}/assets/fonts"
+                "$<TARGET_FILE_DIR:ZuraPlayer>/fonts"
+        VERBATIM
+    )
 endif()
 
 message(STATUS "ZuraPlayer: libmpv backend = ${ZURA_WITH_MPV}")
