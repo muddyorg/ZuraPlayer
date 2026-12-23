@@ -144,6 +144,8 @@ else()
         src/platform/Window.h
         src/platform/WindowSDL.cpp
         src/platform/WindowSDL.h
+        src/platform/DragSourceX11.cpp
+        src/platform/DragSourceX11.h
         src/gfx/PainterSkia.cpp
         src/gfx/PainterSkia.h
         src/gfx/GLContext.h
@@ -229,6 +231,13 @@ if(WIN32)
     )
 else()
     target_link_libraries(ZuraPlayer PRIVATE unofficial::skia::skia)
+    find_package(X11 QUIET)
+    if(X11_FOUND)
+        target_compile_definitions(ZuraPlayer PRIVATE ZURA_HAVE_X11)
+        target_link_libraries(ZuraPlayer PRIVATE X11::X11)
+    else()
+        message(WARNING "X11 未找到：Linux 拖出（XDND）将不可用")
+    endif()
 endif()
 
 if(ZURA_WITH_MPV)

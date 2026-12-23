@@ -17,6 +17,8 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include "core/DragSource.h"
+#elif defined(ZURA_HAVE_X11)
+#include "platform/DragSourceX11.h"
 #endif
 
 namespace platform {
@@ -235,9 +237,22 @@ bool WindowSdl::beginDrag(const std::vector<std::wstring>& paths) {
     if (!hwnd) return false;
     return startFileDrag(hwnd, paths);
 #else
-    // Linux drag-out (XDND) is not implemented yet; see docs/跨平台移植方案.md.
+#if defined(ZURA_HAVE_X11)
+    if (!m_window || paths.empty()) return false;
+    const SDL_PropertiesID props = SDL_GetWindowProperties(m_window);
+    if (!props) return false;
+    if (!SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
+        // Wayland backend: native wl_data_source drag-out is not implemented yet.
+        return false;
+    }
+    // SDL marks its own window as an XDND drop target; never drag onto ourselves.
+    const unsigned long ownWindow = static_cast<unsigned long>(
+        SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+    return startFileDragX11(paths, ownWindow);
+#else
     (void)paths;
     return false;
+#endif
 #endif
 }
 
