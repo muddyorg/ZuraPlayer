@@ -147,12 +147,15 @@ const wchar_t* tr(Str id) {
 }
 
 const wchar_t* uiFontFamily() {
-    // Lead family per language; the font backend still walks a fallback chain,
-    // so mixed scripts (Japanese copy inside an English UI, CJK file names)
-    // keep rendering. Linux (M2) will map these to its own CJK families
-    // (Noto Sans CJK JP/SC) instead of the Windows ones.
+    // Lead family per language; the platform picks a family that actually
+    // exists (Windows: Segoe UI / Microsoft YaHei UI / Yu Gothic UI;
+    // Linux: fontconfig-resolved Noto Sans CJK SC/JP).
+    static std::wstring cached;
+    static std::wstring cachedTag;
     const std::wstring tag = currentLanguageTag();
-    if (tag == L"ja-JP") return L"Yu Gothic UI";
-    if (tag == L"en-US") return L"Segoe UI";
-    return L"Microsoft YaHei UI";
+    if (cached.empty() || tag != cachedTag) {
+        cachedTag = tag;
+        cached = pal::uiFontFamilyForLanguage(tag);
+    }
+    return cached.c_str();
 }

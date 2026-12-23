@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ZuraPlayer
+GenericName=Video Player
+Comment=Fast local video player
+Exec=zuraplayer %F
+Icon=zuraplayer
+Terminal=false
+Categories=AudioVideo;Player;Video;
+MimeType=video/mp4;video/x-matroska;video/webm;video/x-msvideo;video/quicktime;video/mpeg;video/ogg;video/x-flv;video/mp2t;

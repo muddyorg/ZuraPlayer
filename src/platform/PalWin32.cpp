@@ -71,6 +71,12 @@ std::wstring uiLanguage() {
     return L"en-US";
 }
 
+std::wstring uiFontFamilyForLanguage(const std::wstring& languageTag) {
+    if (languageTag == L"ja-JP") return L"Yu Gothic UI";
+    if (languageTag == L"en-US") return L"Segoe UI";
+    return L"Microsoft YaHei UI";
+}
+
 std::wstring configDirectory() {
     wchar_t buffer[MAX_PATH]{};
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);

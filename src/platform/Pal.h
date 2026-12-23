@@ -21,6 +21,10 @@ std::string toUtf8(const std::wstring& text);
 std::wstring fromUtf8(const std::string& text);
 // OS UI language tag such as "zh-CN" / "en-US". Falls back to "en-US".
 std::wstring uiLanguage();
+// Lead UI font family for a language tag; the returned family is guaranteed to
+// exist on the platform or be a sane default (Windows: Segoe/YaHei/Yu Gothic;
+// Linux: fontconfig match with CJK coverage).
+std::wstring uiFontFamilyForLanguage(const std::wstring& languageTag);
 
 // ----------------------------------------------------------- filesystem ----
 // Per-user directory for config.ini, created on first call.

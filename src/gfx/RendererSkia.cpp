@@ -237,8 +237,20 @@ bool RendererSkia::init(void* nativeWindow, void* toolkitWindow, int width, int 
     // ui::kIconFontFamily resolves on Linux (Windows ships Segoe MDL2 Assets).
     FcConfig* fc = FcInitLoadConfigAndFonts();
     if (fc) {
-        const std::wstring fontPath = pal::joinPath(
-            pal::parentPath(pal::executablePath()), L"fonts/MaterialIcons-Regular.ttf");
+        const std::wstring exeDir = pal::parentPath(pal::executablePath());
+        // Build tree: <bin>/fonts; installed package: /usr/bin -> /usr/share/zuraplayer/fonts.
+        const std::wstring candidates[] = {
+            pal::joinPath(exeDir, L"fonts/MaterialIcons-Regular.ttf"),
+            pal::joinPath(pal::parentPath(exeDir), L"share/zuraplayer/fonts/MaterialIcons-Regular.ttf"),
+        };
+        std::wstring fontPath;
+        for (const std::wstring& candidate : candidates) {
+            if (pal::fileExists(candidate)) {
+                fontPath = candidate;
+                break;
+            }
+        }
+        if (fontPath.empty()) fontPath = candidates[0];
         const std::string fontUtf8 = pal::toUtf8(fontPath);
         if (pal::fileExists(fontPath)) {
             if (!FcConfigAppFontAddFile(fc, reinterpret_cast<const FcChar8*>(fontUtf8.c_str()))) {

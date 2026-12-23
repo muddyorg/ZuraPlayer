@@ -165,6 +165,8 @@ if(WIN32)
 else()
     add_executable(ZuraPlayer
         ${ZURA_CORE_SOURCES} ${ZURA_PLATFORM_SOURCES} ${ZURA_SHELL_SOURCES})
+    # Linux packages use the conventional lower-case executable name.
+    set_target_properties(ZuraPlayer PROPERTIES OUTPUT_NAME "zuraplayer")
 endif()
 
 target_include_directories(ZuraPlayer PRIVATE src)
@@ -289,6 +291,46 @@ if(NOT WIN32)
                 "$<TARGET_FILE_DIR:ZuraPlayer>/fonts"
         VERBATIM
     )
+
+    # ---------------------------------------------------------------------
+    # Linux install layout + CPack (deb / rpm)
+    #   /usr/bin/zuraplayer
+    #   /usr/share/zuraplayer/fonts/MaterialIcons-Regular.ttf
+    #   /usr/share/applications/zuraplayer.desktop
+    #   /usr/share/icons/hicolor/256x256/apps/zuraplayer.png
+    # Runtime libmpv / libavformat stay system dependencies: CPack DEB uses
+    # dpkg-shlibdeps, RPM uses automatic requires (mpv-libs / ffmpeg-libs).
+    # ---------------------------------------------------------------------
+    include(GNUInstallDirs)
+    install(TARGETS ZuraPlayer RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+    install(DIRECTORY "${CMAKE_SOURCE_DIR}/assets/fonts"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/zuraplayer")
+    install(FILES "${CMAKE_SOURCE_DIR}/assets/linux/zuraplayer.desktop"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/applications")
+    install(FILES "${CMAKE_SOURCE_DIR}/assets/zuraplayer.png"
+            DESTINATION "${CMAKE_INSTALL_DATADIR}/icons/hicolor/256x256/apps")
+
+    set(CPACK_PACKAGE_NAME "zuraplayer")
+    set(CPACK_PACKAGE_VENDOR "ZuraPlayer")
+    set(CPACK_PACKAGE_VERSION "0.5.0")
+    set(CPACK_PACKAGE_CONTACT "ZuraPlayer")
+    set(CPACK_PACKAGE_DESCRIPTION_SUMMARY "Fast local video player")
+    set(CPACK_PACKAGE_DESCRIPTION
+        "ZuraPlayer is a lightweight local video player with a Skia-rendered UI and libmpv playback.")
+
+    set(CPACK_DEBIAN_PACKAGE_SECTION "video")
+    set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+    set(CPACK_DEBIAN_PACKAGE_DEPENDS "fonts-noto-cjk")
+    set(CPACK_DEBIAN_FILE_NAME DEB-DEFAULT)
+
+    set(CPACK_RPM_PACKAGE_LICENSE "Proprietary")
+    set(CPACK_RPM_PACKAGE_DESCRIPTION "${CPACK_PACKAGE_DESCRIPTION}")
+    set(CPACK_RPM_PACKAGE_SECTION "Applications/Multimedia")
+    set(CPACK_RPM_PACKAGE_REQUIRES "google-noto-sans-cjk-fonts")
+    set(CPACK_RPM_FILE_NAME RPM-DEFAULT)
+
+    set(CPACK_GENERATOR "DEB;RPM")
+    include(CPack)
 endif()
 
 message(STATUS "ZuraPlayer: libmpv backend = ${ZURA_WITH_MPV}")

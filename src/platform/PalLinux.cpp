@@ -11,6 +11,8 @@
 #include <fcntl.h>
 #include <unistd.h>
 
+#include <fontconfig/fontconfig.h>
+
 #include <algorithm>
 #include <cerrno>
 #include <cctype>
@@ -274,6 +276,43 @@ std::wstring uiLanguage() {
         if (!tag.empty() && tag != "C" && tag != "POSIX") return decodeUtf8(tag);
     }
     return L"en-US";
+}
+
+std::wstring uiFontFamilyForLanguage(const std::wstring& languageTag) {
+    // Linux has no Segoe/YaHei/Yu Gothic. Ask fontconfig for a sans-serif
+    // family for this language that also covers CJK glyphs (U+4E2D 中 and
+    // U+3042 あ); with fonts-noto-cjk installed this yields Noto Sans CJK
+    // SC/JP, so Skia drawString does not need per-glyph fallback.
+    std::string lang = encodeUtf8(languageTag);
+    for (char& ch : lang) ch = char(std::tolower(static_cast<unsigned char>(ch)));
+
+    FcPattern* pattern = FcPatternCreate();
+    if (!pattern) return L"sans-serif";
+    FcPatternAddString(pattern, FC_FAMILY,
+                       reinterpret_cast<const FcChar8*>("sans-serif"));
+    if (!lang.empty() && lang != "auto") {
+        FcPatternAddString(pattern, FC_LANG, reinterpret_cast<const FcChar8*>(lang.c_str()));
+    }
+    FcCharSet* coverage = FcCharSetCreate();
+    FcCharSetAddChar(coverage, 0x4E2D);  // 中
+    FcCharSetAddChar(coverage, 0x3042);  // あ
+    FcPatternAddCharSet(pattern, FC_CHARSET, coverage);
+    FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
+    FcDefaultSubstitute(pattern);
+
+    FcResult result = FcResultNoMatch;
+    FcPattern* match = FcFontMatch(nullptr, pattern, &result);
+    std::wstring family = L"sans-serif";
+    if (match) {
+        FcChar8* value = nullptr;
+        if (FcPatternGetString(match, FC_FAMILY, 0, &value) == FcResultMatch && value) {
+            family = decodeUtf8(reinterpret_cast<const char*>(value));
+        }
+        FcPatternDestroy(match);
+    }
+    FcPatternDestroy(pattern);
+    FcCharSetDestroy(coverage);
+    return family;
 }
 
 std::wstring configDirectory() {
