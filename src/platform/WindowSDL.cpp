@@ -17,8 +17,13 @@
 #if defined(_WIN32)
 #include <windows.h>
 #include "core/DragSource.h"
-#elif defined(ZURA_HAVE_X11)
+#else
+#if defined(ZURA_HAVE_X11)
 #include "platform/DragSourceX11.h"
+#endif
+#if defined(ZURA_HAVE_WAYLAND)
+#include "platform/DragSourceWayland.h"
+#endif
 #endif
 
 namespace platform {
@@ -127,6 +132,18 @@ bool WindowSdl::create(const WindowDesc& desc, WindowEvents& events) {
         return false;
     }
 
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+    // SDL3 has no drag-out API on Wayland: observe the pointer press serial via
+    // our own wl_pointer while SDL pumps the default Wayland event queue.
+    if (const SDL_PropertiesID props = SDL_GetWindowProperties(m_window)) {
+        void* wlDisplay =
+            SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
+        void* wlSurface =
+            SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
+        if (wlDisplay && wlSurface) waylandDragInit(wlDisplay, wlSurface);
+    }
+#endif
+
     SDL_SetWindowHitTest(m_window, &WindowSdl::hitTestCallback, this);
 
     if (desc.minWidth > 0 || desc.minHeight > 0) {
@@ -164,6 +181,9 @@ void WindowSdl::destroy() {
     m_arrow = m_resizeWE = m_resizeNS = m_hand = nullptr;
 
     if (m_window) {
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+        waylandDragShutdown();
+#endif
         SDL_DestroyWindow(m_window);
         m_window = nullptr;
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
@@ -237,22 +257,24 @@ bool WindowSdl::beginDrag(const std::vector<std::wstring>& paths) {
     if (!hwnd) return false;
     return startFileDrag(hwnd, paths);
 #else
-#if defined(ZURA_HAVE_X11)
     if (!m_window || paths.empty()) return false;
     const SDL_PropertiesID props = SDL_GetWindowProperties(m_window);
     if (!props) return false;
-    if (!SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
-        // Wayland backend: native wl_data_source drag-out is not implemented yet.
-        return false;
+#if defined(ZURA_HAVE_X11)
+    if (SDL_GetPointerProperty(props, SDL_PROP_WINDOW_X11_DISPLAY_POINTER, nullptr)) {
+        // SDL marks its own window as an XDND drop target; never drag onto ourselves.
+        const unsigned long ownWindow = static_cast<unsigned long>(
+            SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
+        return startFileDragX11(paths, ownWindow);
     }
-    // SDL marks its own window as an XDND drop target; never drag onto ourselves.
-    const unsigned long ownWindow = static_cast<unsigned long>(
-        SDL_GetNumberProperty(props, SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0));
-    return startFileDragX11(paths, ownWindow);
-#else
-    (void)paths;
-    return false;
 #endif
+#if defined(ZURA_HAVE_WAYLAND)
+    if (SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr)) {
+        return startFileDragWayland(paths);
+    }
+#endif
+    (void)props;
+    return false;
 #endif
 }
 

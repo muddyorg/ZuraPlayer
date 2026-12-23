@@ -146,6 +146,9 @@ else()
         src/platform/WindowSDL.h
         src/platform/DragSourceX11.cpp
         src/platform/DragSourceX11.h
+        src/platform/DragSourceWayland.cpp
+        src/platform/DragSourceWayland.h
+        src/platform/DragPayload.h
         src/gfx/PainterSkia.cpp
         src/gfx/PainterSkia.h
         src/gfx/GLContext.h
@@ -237,6 +240,20 @@ else()
         target_link_libraries(ZuraPlayer PRIVATE X11::X11)
     else()
         message(WARNING "X11 未找到：Linux 拖出（XDND）将不可用")
+    endif()
+
+    # Wayland native drag-out (wl_data_device.start_drag + wl_data_source).
+    # Optional like X11: without wayland-client the app still builds and runs
+    # on X11 (or Wayland without drag-out).
+    find_package(PkgConfig QUIET)
+    if(PkgConfig_FOUND)
+        pkg_check_modules(WAYLAND_CLIENT QUIET IMPORTED_TARGET wayland-client)
+    endif()
+    if(TARGET PkgConfig::WAYLAND_CLIENT)
+        target_compile_definitions(ZuraPlayer PRIVATE ZURA_HAVE_WAYLAND)
+        target_link_libraries(ZuraPlayer PRIVATE PkgConfig::WAYLAND_CLIENT)
+    else()
+        message(WARNING "wayland-client 未找到：Wayland 原生拖出将不可用")
     endif()
 endif()
 

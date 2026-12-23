@@ -16,7 +16,7 @@
 #include <string>
 #include <vector>
 
-#include "platform/Pal.h"
+#include "platform/DragPayload.h"
 
 namespace platform {
 namespace {
@@ -45,22 +45,6 @@ struct Atoms {
 };
 
 int ignoreXError(Display*, XErrorEvent*) { return 0; }
-
-std::string encodeUriPath(const std::string& utf8) {
-    static const char* kHex = "0123456789ABCDEF";
-    std::string out = "file://";
-    for (unsigned char c : utf8) {
-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') ||
-            c == '/' || c == '-' || c == '_' || c == '.' || c == '~') {
-            out.push_back(char(c));
-        } else {
-            out.push_back('%');
-            out.push_back(kHex[c >> 4]);
-            out.push_back(kHex[c & 0x0F]);
-        }
-    }
-    return out;
-}
 
 void sendClientMessage(Display* dpy, Window target, Atom type, long d0, long d1, long d2,
                        long d3, long d4) {
@@ -188,15 +172,7 @@ bool startFileDragX11(const std::vector<std::wstring>& paths, unsigned long excl
 
     std::string uriList;
     std::string plainText;
-    for (const std::wstring& path : paths) {
-        const std::string utf8 = pal::toUtf8(path);
-        if (utf8.empty()) continue;
-        uriList += encodeUriPath(utf8);
-        uriList += "\r\n";
-        if (!plainText.empty()) plainText += '\n';
-        plainText += utf8;
-    }
-    if (uriList.empty()) return false;
+    if (!buildDragPayload(paths, uriList, plainText)) return false;
 
     Display* dpy = XOpenDisplay(nullptr);
     if (!dpy) return false;
