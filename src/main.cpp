@@ -75,6 +75,8 @@ int main(int argc, char** argv) {
     } catch (...) {
         // Unsupported locale in the environment: keep the classic locale.
     }
+    // libmpv requires LC_NUMERIC=C, otherwise mpv_create() returns NULL.
+    std::setlocale(LC_NUMERIC, "C");
     std::vector<std::wstring> arguments;
     for (int i = 1; i < argc; ++i) {
         if (argv[i] && argv[i][0]) {
