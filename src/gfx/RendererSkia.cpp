@@ -26,6 +26,7 @@
 #include "include/core/SkSurface.h"
 #if defined(__linux__)
 #include "include/ports/SkFontMgr_fontconfig.h"
+#include "include/ports/SkFontScanner_FreeType.h"
 #endif
 
 namespace gfx {
@@ -229,7 +230,7 @@ bool RendererSkia::init(void* nativeWindow, void* toolkitWindow, int width, int 
     m_glContextInfo->userdata = nullptr;
 
 #if defined(__linux__)
-    m_fontManager = SkFontMgr_New_FontConfig(nullptr);
+    m_fontManager = SkFontMgr_New_FontConfig(nullptr, SkFontScanner_Make_FreeType());
 #endif
 
     if (!recreateTargets(m_width, m_height)) return false;
@@ -506,7 +507,7 @@ void RendererSkia::shutdown() {
         m_program = 0;
     }
     if (m_glContext) {
-        SDL_GL_DeleteContext(m_glContext);
+        SDL_GL_DestroyContext(m_glContext);
         m_glContext = nullptr;
     }
     m_window = nullptr;

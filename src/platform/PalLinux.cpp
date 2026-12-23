@@ -19,6 +19,7 @@
 #include <cstring>
 #include <ctime>
 #include <cwchar>
+#include <cwctype>
 #include <iterator>
 #include <string>
 #include <vector>

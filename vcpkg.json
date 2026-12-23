@@ -6,11 +6,21 @@
   "dependencies": [
     {
       "name": "skia",
-      "platform": "!windows"
+      "platform": "!windows",
+      "default-features": false,
+      "features": [
+        "fontconfig",
+        "freetype"
+      ]
     },
     {
       "name": "sdl3",
-      "platform": "!windows"
+      "platform": "!windows",
+      "default-features": false,
+      "features": [
+        "wayland",
+        "x11"
+      ]
     }
   ]
 }

@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iomanip>
 #include <string>
@@ -14,6 +15,16 @@ namespace {
 std::string toUtf8(const std::wstring& text) { return pal::toUtf8(text); }
 
 std::wstring fromUtf8(const std::string& text) { return pal::fromUtf8(text); }
+
+// Paths stay std::wstring across the app; stream constructors need the native
+// narrow form on POSIX (UTF-8) and the wide form on Windows (UTF-16).
+std::filesystem::path streamPath(const std::wstring& path) {
+#if defined(_WIN32)
+    return std::filesystem::path(path);
+#else
+    return std::filesystem::path(toUtf8(path));
+#endif
+}
 
 std::vector<std::string> split(const std::string& text, char separator) {
     std::vector<std::string> parts;
@@ -50,7 +61,7 @@ void Config::load() {
     pal::ensureDirectory(directory);
     m_path = pal::joinPath(directory, L"config.ini");
 
-    std::ifstream input(m_path, std::ios::binary);
+    std::ifstream input(streamPath(m_path), std::ios::binary);
     if (!input) return;
 
     std::string line;
@@ -171,7 +182,7 @@ void Config::save() {
     pal::ensureDirectory(directory);
     if (m_path.empty()) m_path = pal::joinPath(directory, L"config.ini");
 
-    std::ofstream output(m_path, std::ios::binary | std::ios::trunc);
+    std::ofstream output(streamPath(m_path), std::ios::binary | std::ios::trunc);
     if (!output) return;
 
     output << "sub_font_size=" << subtitleFontSize << "\n";

@@ -10,7 +10,6 @@
 
 #include "player/PlayerFactory.h"
 
-#include "core/FileAssoc.h"
 #include "core/Strings.h"
 #include "core/Series.h"
 #include "platform/Pal.h"
@@ -102,7 +101,7 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
     // Resolve the UI language before any text is created.
     if (!isValidLanguageTag(m_config.language)) m_config.language = L"auto";
     setLanguageByTag(m_config.language);
-    m_config.associationRegistered = areFileAssociationsRegistered();
+    m_config.associationRegistered = pal::areFileAssociationsRegistered();
     m_playlistOpen = m_config.playlistOpen;
     m_dockTarget = float(m_config.dockWidth);
     m_dockWidth = m_playlistOpen ? m_dockTarget : 0.0f;
@@ -3215,13 +3214,11 @@ void App::handleSettingsAction(SettingsAction action) {
         }
         case SettingsAction::Association: {
             if (m_config.associationRegistered) {
-                unregisterFileAssociations();
+                pal::unregisterFileAssociations();
             } else {
-                wchar_t path[MAX_PATH]{};
-                GetModuleFileNameW(nullptr, path, MAX_PATH);
-                registerFileAssociations(path);
+                pal::registerFileAssociations(pal::executablePath());
             }
-            m_config.associationRegistered = areFileAssociationsRegistered();
+            m_config.associationRegistered = pal::areFileAssociationsRegistered();
             m_config.save();
             break;
         }

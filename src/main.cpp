@@ -7,7 +7,6 @@
 #include <vector>
 
 #include "app/App.h"
-#include "core/FileAssoc.h"
 #include "platform/Pal.h"
 
 namespace {
@@ -16,8 +15,8 @@ int runApplication(const std::vector<std::wstring>& arguments) {
     // Headless maintenance switches (used by the installer and scripts).
     if (!arguments.empty() && (arguments[0] == L"--register" || arguments[0] == L"--unregister")) {
         const std::wstring exePath = pal::executablePath();
-        const bool ok = arguments[0] == L"--register" ? registerFileAssociations(exePath)
-                                                      : unregisterFileAssociations();
+        const bool ok = arguments[0] == L"--register" ? pal::registerFileAssociations(exePath)
+                                                      : pal::unregisterFileAssociations();
         return ok ? 0 : 1;
     }
 
