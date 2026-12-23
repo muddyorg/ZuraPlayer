@@ -334,6 +334,8 @@ bool RendererSkia::recreateTargets(int width, int height) {
     m_gl->texImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, GLsizei(m_width), GLsizei(m_height), 0,
                      GL_BGRA, GL_UNSIGNED_BYTE, nullptr);
     m_gl->bindTexture(GL_TEXTURE_2D, 0);
+    // Fresh target: force the next render to rasterize and upload the UI.
+    m_hasUiLayer = false;
     return true;
 }
 
@@ -482,17 +484,32 @@ void RendererSkia::render(const UiState& state, const VideoFrame& video, float d
     uploadVideo(video);
     const bool hasVideo = m_videoTex != 0 && m_videoWidth > 0 && m_videoHeight > 0;
 
-    SkCanvas* canvas = m_surface->getCanvas();
-    canvas->clear(SK_ColorTRANSPARENT);
-    canvas->save();
-    canvas->scale(pxPerDip, pxPerDip);
-    if (!hasVideo) {
-        ui.drawBackdrop(*m_painter, state, bounds);
-    }
-    ui.draw(*m_painter, state, bounds);
-    canvas->restore();
+    // Rasterizing the Skia UI and uploading the whole UI texture costs ~4 ms
+    // per frame. Redo it only when the rendered result can change: the video
+    // layer appearing/disappearing (backdrop vs video), DPI or the visual
+    // state. `time` drives only the no-video backdrop;
+    // `position` only the control bar, so hidden controls let playback frames
+    // reuse the cached UI layer.
+    const bool uiChanged = !m_hasUiLayer || hasVideo != m_lastHasVideo ||
+                           dpi != m_lastUiDpi ||
+                           !state.equalsForRedraw(m_lastUiState, !hasVideo);
+    if (uiChanged) {
+        SkCanvas* canvas = m_surface->getCanvas();
+        canvas->clear(SK_ColorTRANSPARENT);
+        canvas->save();
+        canvas->scale(pxPerDip, pxPerDip);
+        if (!hasVideo) {
+            ui.drawBackdrop(*m_painter, state, bounds);
+        }
+        ui.draw(*m_painter, state, bounds);
+        canvas->restore();
 
-    uploadUiLayer();
+        uploadUiLayer();
+        m_lastUiState = state;
+        m_hasUiLayer = true;
+        m_lastHasVideo = hasVideo;
+        m_lastUiDpi = dpi;
+    }
 
     m_gl->viewport(0, 0, m_width, m_height);
     m_gl->clearColor(0.0f, 0.0f, 0.0f, 1.0f);
@@ -524,6 +541,7 @@ void* RendererSkia::videoDevice() const { return m_glContextInfo.get(); }
 
 void RendererSkia::shutdown() {
     m_ok = false;
+    m_hasUiLayer = false;
     m_painter.reset();
     m_surface.reset();
     m_fontManager.reset();

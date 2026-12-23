@@ -7,6 +7,7 @@
 #include "gfx/GLContext.h"
 #include "gfx/Renderer.h"
 #include "include/core/SkRefCnt.h"
+#include "ui/Ui.h"
 
 class SkSurface;
 struct SkFontMgr;
@@ -83,6 +84,14 @@ private:
     int m_width = 0;
     int m_height = 0;
     bool m_ok = false;
+
+    // Cached UI layer. Skia rasterization and the full-window texture upload
+    // are skipped while UiState, video presence, DPI and target size are
+    // unchanged.
+    UiState m_lastUiState;
+    bool m_hasUiLayer = false;
+    bool m_lastHasVideo = false;
+    float m_lastUiDpi = 0.0f;
 };
 
 }  // namespace gfx

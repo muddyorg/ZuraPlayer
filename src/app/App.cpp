@@ -359,8 +359,9 @@ void App::updateFrame(float dt) {
     m_state.fullscreen = m_fullscreen;
     m_state.maximized = m_window->isMaximized();
 
-    m_settingsAlpha += ((m_settingsOpen ? 1.0f : 0.0f) - m_settingsAlpha) *
-                       (1.0f - std::exp(-16.0f * dt));
+    const float settingsTarget = m_settingsOpen ? 1.0f : 0.0f;
+    m_settingsAlpha += (settingsTarget - m_settingsAlpha) * (1.0f - std::exp(-16.0f * dt));
+    if (std::abs(settingsTarget - m_settingsAlpha) < 0.0005f) m_settingsAlpha = settingsTarget;
     m_state.showSettings = m_settingsOpen;
     m_state.settingsAlpha = m_settingsAlpha;
     m_state.subFontSize = m_config.subtitleFontSize;
@@ -547,6 +548,10 @@ void App::updateFrame(float dt) {
 
     auto ease = [dt](float& value, float target, float speed) {
         value += (target - value) * (1.0f - std::exp(-speed * dt));
+        // Exponential easing only converges asymptotically in floating point;
+        // snap just below the visible threshold so settled animations stop
+        // dirtying the cached UI layer.
+        if (std::abs(target - value) < 0.0005f) value = target;
     };
 
     ease(m_state.hoverPlay, hit == Hit::PlayPause ? 1.0f : 0.0f, 14.0f);
@@ -611,6 +616,7 @@ void App::updateFrame(float dt) {
     }
     const float toastTarget = m_toastTimer > 0.0f ? 1.0f : 0.0f;
     m_toastAlpha += (toastTarget - m_toastAlpha) * (1.0f - std::exp(-12.0f * dt));
+    if (std::abs(toastTarget - m_toastAlpha) < 0.0005f) m_toastAlpha = toastTarget;
     m_state.toastText = m_toastText;
     m_state.toastAlpha = m_toastAlpha;
 

@@ -231,6 +231,103 @@ void Ui::layout(const UiState& s, gfx::Rect bounds) {
     (void)w;
 }
 
+bool UiState::equalsForRedraw(const UiState& o, bool backdropAnimated) const {
+#define ZURA_SAME(field) \
+    if (!((field) == (o.field))) return false
+    ZURA_SAME(hasMedia);
+    ZURA_SAME(playing);
+    const bool barVisible = showControlBar && controlsAlpha > 0.01f;
+    const bool otherBarVisible = o.showControlBar && o.controlsAlpha > 0.01f;
+    if (barVisible || otherBarVisible) ZURA_SAME(position);
+    ZURA_SAME(duration);
+    ZURA_SAME(volume);
+    ZURA_SAME(muted);
+    ZURA_SAME(speed);
+    ZURA_SAME(title);
+    ZURA_SAME(decoder);
+    ZURA_SAME(hoverPlay);
+    ZURA_SAME(hoverBar);
+    ZURA_SAME(hoverVolume);
+    ZURA_SAME(hoverMute);
+    ZURA_SAME(hoverFullscreen);
+    ZURA_SAME(hoverPlaylist);
+    ZURA_SAME(hoverSettings);
+    ZURA_SAME(transportHover);
+    ZURA_SAME(dragging);
+    ZURA_SAME(controlsAlpha);
+    if (backdropAnimated) ZURA_SAME(time);
+    ZURA_SAME(fullscreen);
+    ZURA_SAME(maximized);
+    ZURA_SAME(hoverMinimize);
+    ZURA_SAME(hoverMaximize);
+    ZURA_SAME(hoverClose);
+    ZURA_SAME(showPlaylist);
+    ZURA_SAME(playlistAlpha);
+    ZURA_SAME(dockWidth);
+    // Playlist contents (and its hover easing) are only rasterized while the
+    // dock is visible. Playback progress keeps ticking in the state while the
+    // playlist is closed, so ignore these fields then.
+    const bool playlistVisible = playlistAlpha > 0.01f || o.playlistAlpha > 0.01f;
+    if (playlistVisible) {
+        ZURA_SAME(playlist);
+        ZURA_SAME(playlistIndex);
+        ZURA_SAME(playlistHover);
+        ZURA_SAME(playlistScroll);
+        ZURA_SAME(playlistHoverF);
+        ZURA_SAME(playlistDragRow);
+        ZURA_SAME(playlistDropRow);
+        ZURA_SAME(playlistSelected);
+        ZURA_SAME(playlistDurations);
+        ZURA_SAME(playlistProgress);
+    }
+    ZURA_SAME(showSettings);
+    ZURA_SAME(settingsAlpha);
+    ZURA_SAME(subFontSize);
+    ZURA_SAME(subFont);
+    ZURA_SAME(subColor);
+    ZURA_SAME(subBackground);
+    ZURA_SAME(subBorder);
+    ZURA_SAME(resumeEnabled);
+    ZURA_SAME(hdrEnabled);
+    ZURA_SAME(hdrAvailable);
+    ZURA_SAME(associationRegistered);
+    ZURA_SAME(decoderMode);
+    ZURA_SAME(audioDeviceLabel);
+    ZURA_SAME(audioTrackLabel);
+    ZURA_SAME(subtitleTrackLabel);
+    ZURA_SAME(channelMode);
+    ZURA_SAME(settingsHover);
+    ZURA_SAME(settingsHoverF);
+    ZURA_SAME(contextHoverF);
+    ZURA_SAME(showMenu);
+    ZURA_SAME(menuX);
+    ZURA_SAME(menuY);
+    ZURA_SAME(menuIndex);
+    ZURA_SAME(menuSelectionCount);
+    ZURA_SAME(showContextMenu);
+    ZURA_SAME(contextX);
+    ZURA_SAME(contextY);
+    ZURA_SAME(contextItems);
+    ZURA_SAME(contextPath);
+    ZURA_SAME(showControlBar);
+    ZURA_SAME(showTitleBar);
+    ZURA_SAME(accent);
+    ZURA_SAME(accentHi);
+    ZURA_SAME(showInfo);
+    ZURA_SAME(infoTitle);
+    ZURA_SAME(infoRows);
+    ZURA_SAME(infoHint);
+    ZURA_SAME(showTooltip);
+    ZURA_SAME(tooltipText);
+    ZURA_SAME(tooltipShortcut);
+    ZURA_SAME(tooltipX);
+    ZURA_SAME(tooltipY);
+    ZURA_SAME(toastText);
+    ZURA_SAME(toastAlpha);
+#undef ZURA_SAME
+    return true;
+}
+
 void Ui::drawBackdrop(gfx::Painter& p, const UiState& s, gfx::Rect bounds) {
     m_painter = &p;
     m_accent = s.accent;

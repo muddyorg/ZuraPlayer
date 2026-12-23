@@ -167,6 +167,8 @@ struct ContextMenuItem {
     int id = -1;
     std::vector<ContextMenuItem> children;
 
+    bool operator==(const ContextMenuItem& other) const = default;
+
     [[nodiscard]] bool hasChildren() const { return !children.empty(); }
 };
 
@@ -276,6 +278,12 @@ struct UiState {
 
     std::wstring toastText;
     float toastAlpha = 0.0f;
+
+    // Compares everything that can change rendered UI pixels. Dynamic fields
+    // are skipped when they cannot be seen: `time` only drives the no-video
+    // animated backdrop, and `position` only affects the control bar (drawn
+    // while control bar visibility is on and controlsAlpha > 0.01).
+    [[nodiscard]] bool equalsForRedraw(const UiState& other, bool backdropAnimated) const;
 };
 
 enum class Hit {
