@@ -400,6 +400,11 @@ bool MpvPlayer::initialize(void* videoDevice, std::wstring* error) {
     // without waiting; mpv's blocking render_render() wait would double-pace
     // (and can deadlock in this setup), so let the loop own display timing.
     m_api->set_option_string(m_mpv, "video-timing-offset", "0");
+    // mpv 0.41 defaults its internal FBO to rgba16f. On some Intel/Mesa setups
+    // (e.g. Ivy Bridge HD 4000) float FBO rendering silently produces a black
+    // video layer while subtitles still draw. Force 8-bit FBO, matching the
+    // RGBA8 texture we hand to mpv from the OpenGL renderer.
+    m_api->set_option_string(m_mpv, "fbo-format", "rgb8");
 #endif
 
     const int initResult = m_api->initialize(m_mpv);
