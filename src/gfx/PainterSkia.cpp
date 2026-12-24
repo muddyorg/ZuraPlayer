@@ -136,10 +136,11 @@ sk_sp<SkShader> makeRadialShader(const std::vector<SkColor4f>& colors,
 #endif
     if (!shader) return nullptr;
 
-    // local -> shader space: translate by -centre then divide by the radii.
+    // SkShader::makeWithLocalMatrix expects the shader's local-to-canvas
+    // transform: map the unit gradient circle onto the ellipse at `center`.
     SkMatrix local;
-    local.setScale(1.0f / rx, 1.0f / ry);
-    local.postTranslate(-center.x / rx, -center.y / ry);
+    local.setScale(rx, ry);
+    local.postTranslate(center.x, center.y);
     return shader->makeWithLocalMatrix(local);
 }
 
