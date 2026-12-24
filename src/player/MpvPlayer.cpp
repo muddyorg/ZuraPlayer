@@ -33,6 +33,7 @@ constexpr GLenum GL_COLOR_ATTACHMENT0 = 0x8CE0;
 #endif
 
 #include <algorithm>
+#include <cctype>
 #include <cstdarg>
 #include <cstdio>
 #include <cwchar>
@@ -285,6 +286,83 @@ MpvPlayer::~MpvPlayer() {
 #endif
 }
 
+#if !defined(_WIN32)
+namespace {
+
+std::string readTextFile(const std::string& path) {
+    std::FILE* file = std::fopen(path.c_str(), "rb");
+    if (!file) return {};
+    char buffer[64] = {};
+    const std::size_t count = std::fread(buffer, 1, sizeof(buffer) - 1, file);
+    std::fclose(file);
+    return std::string(buffer, count);
+}
+
+std::string trimAscii(std::string text) {
+    while (!text.empty() &&
+           (text.back() == '\n' || text.back() == '\r' || text.back() == ' ' ||
+            text.back() == '\t')) {
+        text.pop_back();
+    }
+    return text;
+}
+
+// On hybrid-GPU systems mpv's VAAPI auto-probe can pick the first DRM render
+// node (e.g. nouveau on a ThinkPad with Intel iGPU + NVIDIA dGPU), which then
+// fails H.264 profile 100 and falls back to software decoding. Pick the render
+// node whose DRM vendor matches the OpenGL renderer actually presenting frames.
+std::string pickVaapiDevice(const gfx::GLContext* gl) {
+    std::string glText;
+    if (gl && gl->getProcAddress) {
+        using GetString = const unsigned char* (*)(unsigned int);
+        auto getString = reinterpret_cast<GetString>(
+            gl->getProcAddress(gl->userdata, "glGetString"));
+        if (getString) {
+            const unsigned int names[] = {0x1F00u, 0x1F01u};  // GL_VENDOR, GL_RENDERER
+            for (unsigned int name : names) {
+                if (const unsigned char* value = getString(name)) {
+                    glText += reinterpret_cast<const char*>(value);
+                    glText += ' ';
+                }
+            }
+        }
+    }
+    for (char& ch : glText) {
+        ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    }
+
+    std::string wantedVendor;
+    if (glText.find("intel") != std::string::npos) {
+        wantedVendor = "0x8086";
+    } else if (glText.find("amd") != std::string::npos ||
+               glText.find("radeon") != std::string::npos ||
+               glText.find("ati") != std::string::npos) {
+        wantedVendor = "0x1002";
+    } else if (glText.find("nvidia") != std::string::npos ||
+               glText.find("nouveau") != std::string::npos) {
+        wantedVendor = "0x10de";
+    }
+    if (wantedVendor.empty()) return {};
+
+    std::error_code ec;
+    for (const auto& entry : std::filesystem::directory_iterator("/sys/class/drm", ec)) {
+        if (ec) break;
+        const std::string node = entry.path().filename().string();
+        if (node.rfind("renderD", 0) != 0) continue;
+        std::string vendor = trimAscii(readTextFile(entry.path().string() + "/device/vendor"));
+        for (char& ch : vendor) {
+            ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+        }
+        if (vendor != wantedVendor) continue;
+        const std::string device = "/dev/dri/" + node;
+        if (std::filesystem::exists(device, ec)) return device;
+    }
+    return {};
+}
+
+}  // namespace
+#endif
+
 bool MpvPlayer::initialize(void* videoDevice, std::wstring* error) {
     m_api = std::make_unique<Api>();
 
@@ -405,6 +483,13 @@ bool MpvPlayer::initialize(void* videoDevice, std::wstring* error) {
     // video layer while subtitles still draw. Force 8-bit FBO, matching the
     // RGBA8 texture we hand to mpv from the OpenGL renderer.
     m_api->set_option_string(m_mpv, "fbo-format", "rgb8");
+    // Hybrid GPUs: point VAAPI at the render node backing our OpenGL context
+    // (e.g. Intel iGPU instead of a nouveau NVIDIA dGPU that cannot decode).
+    const std::string vaapiDevice = pickVaapiDevice(m_gl ? &m_gl->context : nullptr);
+    if (!vaapiDevice.empty()) {
+        m_api->set_option_string(m_mpv, "vaapi-device", vaapiDevice.c_str());
+        std::fprintf(stderr, "ZuraPlayer: VAAPI device %s\n", vaapiDevice.c_str());
+    }
 #endif
 
     const int initResult = m_api->initialize(m_mpv);
