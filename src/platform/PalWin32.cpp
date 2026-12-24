@@ -77,6 +77,10 @@ std::wstring uiFontFamilyForLanguage(const std::wstring& languageTag) {
     return L"Microsoft YaHei UI";
 }
 
+std::vector<std::wstring> subtitleFontFamilies() {
+    return {L"Microsoft YaHei UI", L"Segoe UI", L"SimHei", L"KaiTi", L"DengXian"};
+}
+
 std::wstring configDirectory() {
     wchar_t buffer[MAX_PATH]{};
     const DWORD length = GetEnvironmentVariableW(L"LOCALAPPDATA", buffer, MAX_PATH);

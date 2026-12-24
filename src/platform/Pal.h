@@ -26,6 +26,8 @@ std::wstring uiLanguage();
 // exist on the platform or be a sane default (Windows: Segoe/YaHei/Yu Gothic;
 // Linux: fontconfig match with CJK coverage).
 std::wstring uiFontFamilyForLanguage(const std::wstring& languageTag);
+// Selectable subtitle font families available on this platform.
+std::vector<std::wstring> subtitleFontFamilies();
 
 // ----------------------------------------------------------- filesystem ----
 // Per-user directory for config.ini, created on first call.

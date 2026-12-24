@@ -22,6 +22,7 @@
 #include <ctime>
 #include <cwchar>
 #include <cwctype>
+#include <fstream>
 #include <iterator>
 #include <string>
 #include <vector>
@@ -315,6 +316,40 @@ std::wstring uiFontFamilyForLanguage(const std::wstring& languageTag) {
     return family;
 }
 
+std::vector<std::wstring> subtitleFontFamilies() {
+    std::vector<std::wstring> families;
+    auto add = [&](const char* generic, const char* lang) {
+        FcPattern* pattern = FcPatternCreate();
+        if (!pattern) return;
+        FcPatternAddString(pattern, FC_FAMILY,
+                           reinterpret_cast<const FcChar8*>(generic));
+        if (lang && *lang) {
+            FcPatternAddString(pattern, FC_LANG, reinterpret_cast<const FcChar8*>(lang));
+        }
+        FcConfigSubstitute(nullptr, pattern, FcMatchPattern);
+        FcDefaultSubstitute(pattern);
+        FcResult result = FcResultNoMatch;
+        FcPattern* match = FcFontMatch(nullptr, pattern, &result);
+        if (match) {
+            FcChar8* value = nullptr;
+            if (FcPatternGetString(match, FC_FAMILY, 0, &value) == FcResultMatch && value) {
+                std::wstring family = decodeUtf8(reinterpret_cast<const char*>(value));
+                if (!family.empty() &&
+                    std::find(families.begin(), families.end(), family) == families.end()) {
+                    families.push_back(std::move(family));
+                }
+            }
+            FcPatternDestroy(match);
+        }
+        FcPatternDestroy(pattern);
+    };
+    add("sans-serif", "zh-cn");
+    add("serif", "zh-cn");
+    add("sans-serif", "ja");
+    if (families.empty()) families.push_back(L"sans-serif");
+    return families;
+}
+
 std::wstring configDirectory() {
     const std::wstring base = envPath("XDG_CONFIG_HOME");
     const std::wstring root = base.empty() ? homeDirectory() + L"/.config" : base;
@@ -527,9 +562,38 @@ bool unregisterFileAssociations() {
 bool areFileAssociationsRegistered() { return fileExists(desktopEntryPath()); }
 
 std::wstring picturesDirectory() {
-    // XDG_PICTURES_DIR is normally "$HOME/Pictures" on modern desktops; the
-    // raw default is good enough and avoids parsing user-dirs.dirs.
-    const std::wstring dir = homeDirectory() + L"/Pictures";
+    // Follow XDG user-dirs (localised folders like ~/图片) when configured.
+    std::wstring dir;
+    const std::wstring configHome = envPath("XDG_CONFIG_HOME").empty()
+                                        ? homeDirectory() + L"/.config"
+                                        : envPath("XDG_CONFIG_HOME");
+    std::ifstream input(encodeUtf8(configHome + L"/user-dirs.dirs"));
+    std::string line;
+    while (std::getline(input, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::string prefix = "XDG_PICTURES_DIR=";
+        if (line.rfind(prefix, 0) != 0) continue;
+        std::string value = line.substr(prefix.size());
+        if (value.size() >= 2 && value.front() == '"' && value.back() == '"') {
+            value = value.substr(1, value.size() - 2);
+        }
+        std::string expanded;
+        for (size_t i = 0; i < value.size(); ++i) {
+            if (value[i] == '\\' && i + 1 < value.size()) {
+                expanded.push_back(value[++i]);
+            } else if (value.compare(i, 5, "$HOME") == 0) {
+                expanded += encodeUtf8(homeDirectory());
+                i += 4;
+            } else {
+                expanded.push_back(value[i]);
+            }
+        }
+        if (!expanded.empty()) {
+            dir = decodeUtf8(expanded);
+            break;
+        }
+    }
+    if (dir.empty()) dir = homeDirectory() + L"/Pictures";
     ensureDirectory(dir);
     return dir;
 }

@@ -146,6 +146,14 @@ const wchar_t* tr(Str id) {
     return L"";
 }
 
+const wchar_t* hardwareDecoderLabel(bool verbose) {
+#if defined(_WIN32)
+    return tr(verbose ? Str::Decoder_D3D11VAParen : Str::DecoderD3D11VA);
+#else
+    return tr(verbose ? Str::Decoder_VAAPIParen : Str::Decoder_VAAPI);
+#endif
+}
+
 const wchar_t* uiFontFamily() {
     // Lead family per language; the platform picks a family that actually
     // exists (Windows: Segoe UI / Microsoft YaHei UI / Yu Gothic UI;

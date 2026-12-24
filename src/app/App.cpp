@@ -31,12 +31,6 @@ std::wstring baseName(const std::wstring& path) {
 // switches to another episode, so the list shows 100% and no resume point.
 constexpr double kFinishedRatio = 0.90;
 
-// Selectable subtitle fonts, shared by the settings dropdown and the context
-// menu.
-const wchar_t* const kSubtitleFonts[] = {
-    L"Microsoft YaHei UI", L"Segoe UI", L"SimHei", L"KaiTi", L"DengXian"};
-constexpr int kSubtitleFontCount = int(sizeof(kSubtitleFonts) / sizeof(kSubtitleFonts[0]));
-
 std::wstring formatSize(long long bytes) {
     if (bytes <= 0) return L"—";
     wchar_t buffer[64]{};
@@ -101,6 +95,11 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
     // Resolve the UI language before any text is created.
     if (!isValidLanguageTag(m_config.language)) m_config.language = L"auto";
     setLanguageByTag(m_config.language);
+    m_subtitleFonts = pal::subtitleFontFamilies();
+    if (std::find(m_subtitleFonts.begin(), m_subtitleFonts.end(), m_config.subtitleFont) ==
+        m_subtitleFonts.end()) {
+        m_config.subtitleFont = m_subtitleFonts.empty() ? L"sans-serif" : m_subtitleFonts.front();
+    }
     m_config.associationRegistered = pal::areFileAssociationsRegistered();
     m_playlistOpen = m_config.playlistOpen;
     m_dockTarget = float(m_config.dockWidth);
@@ -1294,7 +1293,7 @@ void App::openMediaInfo() {
 
     row(tr(Str::Field_Decoder), m_state.decoder.empty() ? L"—" : m_state.decoder);
     {
-        const wchar_t* const kDecodePrefs[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+        const wchar_t* const kDecodePrefs[] = {tr(Str::AutoPreferHardware), hardwareDecoderLabel(false),
                                                       tr(Str::DecoderSoftware)};
         row(tr(Str::Menu_Decoder), kDecodePrefs[std::clamp(m_hwdecIndex, 0, 2)]);
     }
@@ -1312,12 +1311,19 @@ void App::openAbout() {
     m_infoRows.clear();
     m_infoTitle = tr(Str::About_Title);
     m_infoRows.emplace_back(tr(Str::Field_Version), L"0.5.0");
+#if defined(_WIN32)
     m_infoRows.emplace_back(tr(Str::Menu_Window), tr(Str::About_RendererWin32));
     m_infoRows.emplace_back(tr(Str::Composition), tr(Str::Renderer_Composition));
     m_infoRows.emplace_back(tr(Str::Field_Renderer), L"D3D11 + Direct2D / DirectWrite");
+    m_infoRows.emplace_back(tr(Str::Field_Item), tr(Str::About_Tagline));
+#else
+    m_infoRows.emplace_back(tr(Str::Menu_Window), tr(Str::About_RendererSDL));
+    m_infoRows.emplace_back(tr(Str::Composition), tr(Str::Renderer_LinuxGl));
+    m_infoRows.emplace_back(tr(Str::Field_Renderer), tr(Str::Renderer_LinuxSkia));
+    m_infoRows.emplace_back(tr(Str::Field_Item), tr(Str::About_TaglineLinux));
+#endif
     m_infoRows.emplace_back(
         tr(Str::Play), m_player ? m_player->backendName() : tr(Str::Toast_NoBackend));
-    m_infoRows.emplace_back(tr(Str::Field_Item), tr(Str::About_Tagline));
     m_infoHint = tr(Str::Format_ShortcutsHint);
     m_infoOpen = true;
     m_idle = 0.0f;
@@ -1528,7 +1534,7 @@ void App::setHardwareDecode(int index) {
     }
 
     const wchar_t* const kLabels[] = {tr(Str::Decoder_AutoParen),
-                                             tr(Str::Decoder_D3D11VAParen),
+                                             hardwareDecoderLabel(true),
                                              tr(Str::Decoder_SoftParen)};
     showToast(kLabels[m_hwdecIndex]);
 }
@@ -1580,7 +1586,7 @@ void App::openSettingsDropdown(SettingsAction action) {
 
     switch (action) {
         case SettingsAction::Decoder: {
-            const wchar_t* const kNames[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+            const wchar_t* const kNames[] = {tr(Str::AutoPreferHardware), hardwareDecoderLabel(false),
                                                     tr(Str::DecoderSoftwareShort)};
             for (int i = 0; i < 3; ++i) {
                 m_contextItems.push_back(
@@ -1635,15 +1641,15 @@ void App::openSettingsDropdown(SettingsAction action) {
         }
         case SettingsAction::FontFamily: {
             int current = 0;
-            for (int i = 0; i < kSubtitleFontCount; ++i) {
-                if (m_config.subtitleFont == kSubtitleFonts[i]) {
+            for (int i = 0; i < int(m_subtitleFonts.size()); ++i) {
+                if (m_config.subtitleFont == m_subtitleFonts[size_t(i)]) {
                     current = i;
                     break;
                 }
             }
-            for (int i = 0; i < kSubtitleFontCount; ++i) {
-                m_contextItems.push_back(leaf(kSubtitleFonts[i], ContextAction::SubtitleFont,
-                                              current == i, i));
+            for (int i = 0; i < int(m_subtitleFonts.size()); ++i) {
+                m_contextItems.push_back(leaf(m_subtitleFonts[size_t(i)],
+                                              ContextAction::SubtitleFont, current == i, i));
             }
             break;
         }
@@ -1686,11 +1692,12 @@ void App::setSubtitleFontSize(int delta) {
 }
 
 void App::setSubtitleFont(int index) {
-    if (index < 0 || index >= kSubtitleFontCount) return;
-    m_config.subtitleFont = kSubtitleFonts[index];
+    if (index < 0 || index >= int(m_subtitleFonts.size())) return;
+    m_config.subtitleFont = m_subtitleFonts[size_t(index)];
     applyPlayerSettings();
     m_config.save();
-    showToast(std::wstring(tr(Str::Settings_SubtitleFontPrefix)) + kSubtitleFonts[index]);
+    showToast(std::wstring(tr(Str::Settings_SubtitleFontPrefix)) +
+              m_subtitleFonts[size_t(index)]);
 }
 
 void App::setSubtitleDelaySeconds(double seconds) {
@@ -1936,9 +1943,9 @@ void App::buildContextMenu(float x, float y) {
         leaf(tr(Str::Command_FontDown), ContextAction::SubtitleFontSize, true, false, -2));
 
     std::vector<ContextMenuItem> fontItems;
-    for (int i = 0; i < kSubtitleFontCount; ++i) {
-        fontItems.push_back(leaf(kSubtitleFonts[i], ContextAction::SubtitleFont, true,
-                                 m_config.subtitleFont == kSubtitleFonts[i], i));
+    for (int i = 0; i < int(m_subtitleFonts.size()); ++i) {
+        fontItems.push_back(leaf(m_subtitleFonts[size_t(i)], ContextAction::SubtitleFont, true,
+                                 m_config.subtitleFont == m_subtitleFonts[size_t(i)], i));
     }
     subtitleStyle.push_back(
         node(tr(Str::Settings_FontPrefix) + m_config.subtitleFont, std::move(fontItems), true));
@@ -1988,7 +1995,7 @@ void App::buildContextMenu(float x, float y) {
     // the next file; selecting a different one reloads the current file so the
     // switch is visible immediately.
     std::vector<ContextMenuItem> decoderItems;
-    const wchar_t* const kDecoderLabels[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+    const wchar_t* const kDecoderLabels[] = {tr(Str::AutoPreferHardware), hardwareDecoderLabel(false),
                                                     tr(Str::DecoderSoftwareParen)};
     for (int i = 0; i < 3; ++i) {
         decoderItems.push_back(leaf(kDecoderLabels[i], ContextAction::SetHardwareDecode,

@@ -238,6 +238,7 @@ private:
     bool m_showControlBar = true;
     bool m_showTitleBar = true;
     int m_accentIndex = 0;
+    std::vector<std::wstring> m_subtitleFonts;
     // "全屏+" remembers the chrome state to restore when leaving fullscreen.
     bool m_plusFullscreen = false;
     bool m_savedPlusControls = true;

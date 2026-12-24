@@ -679,7 +679,7 @@ void Ui::drawSettings(gfx::Painter& p, const UiState& s) {
                            *divider);
     }
 
-    const wchar_t* const kDecoderNames[] = {tr(Str::AutoPreferHardware), tr(Str::DecoderD3D11VA),
+    const wchar_t* const kDecoderNames[] = {tr(Str::AutoPreferHardware), hardwareDecoderLabel(false),
                                                    tr(Str::DecoderSoftwareShort)};
     const wchar_t* const kChannelNames[] = {tr(Str::Channel_Stereo), tr(Str::Channel_Left), tr(Str::Channel_Right)};
 

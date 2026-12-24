@@ -37,3 +37,7 @@ int currentLanguageIndex();
 
 // Lead UI font for the current language.
 const wchar_t* uiFontFamily();
+
+// Platform-appropriate hardware decoder option text (D3D11VA on Windows,
+// VAAPI on Linux). `verbose` includes the "Decoder:" prefix.
+const wchar_t* hardwareDecoderLabel(bool verbose);

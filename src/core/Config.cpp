@@ -5,6 +5,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
+#include <locale>
 #include <string>
 #include <utility>
 
@@ -59,6 +60,7 @@ void Config::load() {
 
     std::ifstream input(streamPath(m_path), std::ios::binary);
     if (!input) return;
+    input.imbue(std::locale::classic());
 
     std::string line;
     while (std::getline(input, line)) {
@@ -144,6 +146,17 @@ void Config::load() {
             if (!font.empty()) subtitleFont = font;
         } else if (key == "sub_color") {
             subtitleColor = unsigned(std::strtoul(value.c_str(), nullptr, 16)) & 0xFFFFFFu;
+            // Older Linux builds wrote this through the locale-aware stream,
+            // whose digit grouping truncated e.g. ffffff to fff. Recover the
+            // five built-in palette colours if such a truncated value is seen.
+            switch (subtitleColor) {
+                case 0xFFF: subtitleColor = 0xFFFFFF; break;
+                case 0xFFD: subtitleColor = 0xFFD84D; break;
+                case 0x7CF: subtitleColor = 0x7CFFB2; break;
+                case 0x6FE: subtitleColor = 0x6FE3FF; break;
+                case 0xFF9: subtitleColor = 0xFF9BD2; break;
+                default: break;
+            }
         } else if (key == "hdr") {
             hdrEnabled = value != "0";
         } else if (key == "playlist_open") {
@@ -180,12 +193,16 @@ void Config::save() {
 
     std::ofstream output(streamPath(m_path), std::ios::binary | std::ios::trunc);
     if (!output) return;
+    // Keep config syntax locale-independent (no thousands separators in
+    // numbers, and '.' as the decimal mark for resume/duration/progress).
+    output.imbue(std::locale::classic());
 
     output << "sub_font_size=" << subtitleFontSize << "\n";
     output << "sub_background=" << (subtitleBackground ? 1 : 0) << "\n";
     output << "sub_border=" << (subtitleBorder ? 1 : 0) << "\n";
     output << "sub_font=" << toUtf8(subtitleFont) << "\n";
-    output << "sub_color=" << std::hex << (subtitleColor & 0xFFFFFFu) << std::dec << "\n";
+    output << "sub_color=" << std::hex << std::setw(6) << std::setfill('0')
+           << (subtitleColor & 0xFFFFFFu) << std::dec << std::setfill(' ') << "\n";
     output << "resume_enabled=" << (resumeEnabled ? 1 : 0) << "\n";
     output << "association=" << (associationRegistered ? 1 : 0) << "\n";
     output << "hdr=" << (hdrEnabled ? 1 : 0) << "\n";
