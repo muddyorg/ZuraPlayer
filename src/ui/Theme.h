@@ -122,6 +122,7 @@ constexpr float fsHint = 15.0f;
 constexpr float fsHeader = 15.0f;
 constexpr float fsIcon = 19.0f;
 constexpr float fsIconSmall = 14.0f;
+constexpr float fsIconTiny = 11.0f;
 constexpr float fsTitle = 34.0f;
 constexpr float fsBrand = 38.0f;
 constexpr float fsHero = 20.0f;

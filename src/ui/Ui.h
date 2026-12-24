@@ -366,6 +366,7 @@ private:
     std::unique_ptr<gfx::TextFormat> m_fmtSmall;
     std::unique_ptr<gfx::TextFormat> m_fmtIcon;
     std::unique_ptr<gfx::TextFormat> m_fmtIconSmall;
+    std::unique_ptr<gfx::TextFormat> m_fmtIconTiny;
     std::unique_ptr<gfx::TextFormat> m_fmtTitle;
     std::unique_ptr<gfx::TextFormat> m_fmtBrand;
     std::unique_ptr<gfx::TextFormat> m_fmtHero;

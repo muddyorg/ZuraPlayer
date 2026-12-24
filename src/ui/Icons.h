@@ -33,6 +33,7 @@ enum class Icon {
 
 #if defined(_WIN32)
 inline constexpr const wchar_t* kIconFontFamily = L"Segoe MDL2 Assets";
+inline constexpr bool kCompactRestoreIcon = false;
 
 inline constexpr const wchar_t* iconGlyph(Icon icon) {
     switch (icon) {
@@ -60,14 +61,17 @@ inline constexpr const wchar_t* iconGlyph(Icon icon) {
 }
 #else
 inline constexpr const wchar_t* kIconFontFamily = L"Material Icons";
+// Material's filter_none glyph is optically larger than the other caption
+// icons, so draw it one size down.
+inline constexpr bool kCompactRestoreIcon = true;
 
 inline constexpr const wchar_t* iconGlyph(Icon icon) {
     switch (icon) {
         case Icon::Play: return L"\uE037";          // play_arrow
         case Icon::Pause: return L"\uE034";         // pause
-        case Icon::Minimize: return L"\uE931";      // minimize
-        case Icon::Maximize: return L"\uE930";      // maximize
-        case Icon::Restore: return L"\uE8B3";       // restore
+        case Icon::Minimize: return L"\uF108";      // horizontal_rule
+        case Icon::Maximize: return L"\uE3C6";      // crop_square
+        case Icon::Restore: return L"\uE3E0";       // filter_none
         case Icon::Close: return L"\uE5CD";         // close
         case Icon::ChevronDown: return L"\uE5CF";   // expand_more
         case Icon::ChevronRight: return L"\uE5CC";  // chevron_right

@@ -144,8 +144,6 @@ private:
     void openConfigFolder();
     void resetAllSettings();
     void tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const;
-    void tooltipForTitle(TitleButton button, std::wstring& label,
-                         std::wstring& shortcut) const;
     void movePlaylistItem(int from, int to);
     void removePlaylistItem(int index);
     void revealInExplorer(int index);

@@ -578,9 +578,7 @@ void App::updateFrame(float dt) {
     ease(m_state.hoverClose, titleButton == TitleButton::Close ? 1.0f : 0.0f, 18.0f);
 
     const int rowKey = m_state.playlistHover;
-    const int tooltipKey =
-        hit != Hit::None ? int(hit)
-        : (titleButton != TitleButton::None ? 1000 + int(titleButton) : 2000 + rowKey);
+    const int tooltipKey = hit != Hit::None ? int(hit) : 2000 + rowKey;
     if (tooltipKey != m_tooltipKey) {
         m_tooltipKey = tooltipKey;
         m_tooltipTime = 0.0f;
@@ -596,8 +594,6 @@ void App::updateFrame(float dt) {
         std::wstring shortcut;
         if (hit != Hit::None) {
             tooltipFor(hit, label, shortcut);
-        } else if (titleButton != TitleButton::None) {
-            tooltipForTitle(titleButton, label, shortcut);
         } else if (rowKey >= 0 && rowKey < int(m_state.playlist.size())) {
             label = m_state.playlist[size_t(rowKey)];
         }
@@ -2538,24 +2534,6 @@ void App::tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const
         case Hit::Settings:
             label = tr(Str::Settings);
             shortcut = L"Ctrl+,";
-            break;
-        default:
-            break;
-    }
-}
-
-void App::tooltipForTitle(TitleButton button, std::wstring& label,
-                          std::wstring& shortcut) const {
-    switch (button) {
-        case TitleButton::Minimize:
-            label = tr(Str::Minimize);
-            break;
-        case TitleButton::Maximize:
-            label = tr(Str::MaximizeRestore);
-            break;
-        case TitleButton::Close:
-            label = tr(Str::Close);
-            shortcut = L"Alt+F4";
             break;
         default:
             break;

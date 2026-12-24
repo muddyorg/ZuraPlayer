@@ -50,6 +50,7 @@ void Ui::init(gfx::Painter& painter) {
     make(ui, gfx::FontWeight::Normal, theme::fsSmall, gfx::TextAlign::Left, m_fmtSmall);
     make(ui::kIconFontFamily, gfx::FontWeight::Normal, theme::fsIcon, gfx::TextAlign::Center, m_fmtIcon);
     make(ui::kIconFontFamily, gfx::FontWeight::Normal, theme::fsIconSmall, gfx::TextAlign::Center, m_fmtIconSmall);
+    make(ui::kIconFontFamily, gfx::FontWeight::Normal, theme::fsIconTiny, gfx::TextAlign::Center, m_fmtIconTiny);
     make(ui, gfx::FontWeight::SemiBold, theme::fsTitle, gfx::TextAlign::Center, m_fmtTitle);
     make(L"Palatino Linotype", gfx::FontWeight::Bold, theme::fsBrand,
          gfx::TextAlign::Center, m_fmtBrand);
@@ -471,7 +472,7 @@ void Ui::drawTitleBar(gfx::Painter& p, const UiState& s) {
                                m_titleMinRect.left - theme::padLg, h), *text, true);
 
     auto drawButton = [&](const gfx::Rect& rect, const wchar_t* glyph, float hover,
-                          bool close) {
+                          bool close, bool compact = false) {
         if (hover > 0.01f) {
             std::unique_ptr<gfx::Brush> background;
             background = m_painter->createSolidBrush(close ? theme::rgb(theme::danger, hover) : theme::border(0.12f * hover));
@@ -481,13 +482,14 @@ void Ui::drawTitleBar(gfx::Painter& p, const UiState& s) {
 
         std::unique_ptr<gfx::Brush> icon;
         icon = m_painter->createSolidBrush(theme::rgb(theme::text, 0.72f + 0.28f * hover));
-        m_painter->drawText(glyph, *m_fmtIconSmall, rect, *icon, false);
+        const gfx::TextFormat& format = compact ? *m_fmtIconTiny : *m_fmtIconSmall;
+        m_painter->drawText(glyph, format, rect, *icon, false);
     };
 
     drawButton(m_titleMinRect, ui::iconGlyph(ui::Icon::Minimize), s.hoverMinimize, false);
     drawButton(m_titleMaxRect,
                ui::iconGlyph(s.maximized ? ui::Icon::Restore : ui::Icon::Maximize),
-               s.hoverMaximize, false);
+               s.hoverMaximize, false, s.maximized && ui::kCompactRestoreIcon);
     drawButton(m_titleCloseRect, ui::iconGlyph(ui::Icon::Close), s.hoverClose, true);
 }
 
