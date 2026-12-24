@@ -706,14 +706,23 @@ void App::onMouseMove(int x, int y) {
         m_window->cursorScreenPos(cursorX, cursorY);
 
         // A click on the title bar of a maximized window must not restore it.
-        // Wait for the system drag threshold, then un-maximize with the grab
-        // point kept under the cursor and continue as a normal drag.
+        // Wait for the system drag threshold before starting a move.
+        const int threshold = m_window->dragThreshold();
+        const bool pastThreshold =
+            std::abs(cursorX - m_windowDragStart.x) >= threshold ||
+            std::abs(cursorY - m_windowDragStart.y) >= threshold;
+
+        // On Wayland a client cannot position toplevel windows; let the
+        // compositor run the interactive move (it also handles restoring a
+        // maximized window under the cursor).
+        if (pastThreshold && m_window->beginWindowMove()) {
+            m_drag = Drag::None;
+            m_restoreOnDrag = false;
+            return;
+        }
+
         if (m_restoreOnDrag) {
-            const int threshold = m_window->dragThreshold();
-            if (std::abs(cursorX - m_windowDragStart.x) < threshold &&
-                std::abs(cursorY - m_windowDragStart.y) < threshold) {
-                return;
-            }
+            if (!pastThreshold) return;
 
             // Restore under the cursor so the title bar stays grabbed.
             const int maximizedWidth = std::max(1, m_windowDragRect.width);

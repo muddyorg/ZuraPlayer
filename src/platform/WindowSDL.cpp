@@ -140,7 +140,9 @@ bool WindowSdl::create(const WindowDesc& desc, WindowEvents& events) {
             SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_DISPLAY_POINTER, nullptr);
         void* wlSurface =
             SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr);
-        if (wlDisplay && wlSurface) waylandDragInit(wlDisplay, wlSurface);
+        if (wlDisplay && wlSurface) {
+            m_waylandDnd = waylandDragInit(wlDisplay, wlSurface);
+        }
     }
 #endif
 
@@ -188,6 +190,7 @@ void WindowSdl::destroy() {
         m_window = nullptr;
         SDL_QuitSubSystem(SDL_INIT_VIDEO);
     }
+    m_waylandDnd = false;
     m_events = nullptr;
 }
 
@@ -213,6 +216,17 @@ bool WindowSdl::pumpEvents() {
         handleEvent(event);
         if (m_quit) return false;
     }
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+    if (m_waylandDnd) {
+        std::vector<std::wstring> files;
+        float dropX = 0.0f;
+        float dropY = 0.0f;
+        if (waylandPollDrop(files, dropX, dropY)) {
+            m_events->onDropFiles(files, toPixels(roundToInt(dropX)),
+                                  toPixels(roundToInt(dropY)));
+        }
+    }
+#endif
     return true;
 }
 
@@ -255,6 +269,25 @@ void* WindowSdl::nativeHandle() const {
                                   SDL_PROP_WINDOW_X11_WINDOW_NUMBER, 0)));
     }
     return nullptr;
+#endif
+}
+
+bool WindowSdl::beginWindowMove() {
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+    if (!m_window) return false;
+    const SDL_PropertiesID props = SDL_GetWindowProperties(m_window);
+    if (!props) return false;
+    // Wayland forbids programmatic window positioning (SDL_SetWindowPosition
+    // fails on toplevels), so a title-bar drag must ask the compositor to move
+    // the window with xdg_toplevel.move.
+    if (!SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_SURFACE_POINTER, nullptr)) {
+        return false;
+    }
+    void* xdgToplevel =
+        SDL_GetPointerProperty(props, SDL_PROP_WINDOW_WAYLAND_XDG_TOPLEVEL_POINTER, nullptr);
+    return waylandBeginWindowMove(xdgToplevel);
+#else
+    return false;
 #endif
 }
 
@@ -623,15 +656,27 @@ void WindowSdl::handleEvent(const SDL_Event& event) {
         }
 
         case SDL_EVENT_DROP_POSITION:
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+            if (m_waylandDnd && waylandDndActive()) return;
+#endif
             m_dropX = toPixels(roundToInt(event.drop.x));
             m_dropY = toPixels(roundToInt(event.drop.y));
             return;
 
         case SDL_EVENT_DROP_FILE:
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+            if (m_waylandDnd && waylandDndActive()) return;
+#endif
             if (event.drop.data) m_pendingDrop.push_back(pal::fromUtf8(event.drop.data));
             return;
 
         case SDL_EVENT_DROP_COMPLETE:
+#if !defined(_WIN32) && defined(ZURA_HAVE_WAYLAND)
+            if (m_waylandDnd && waylandDndActive()) {
+                m_pendingDrop.clear();
+                return;
+            }
+#endif
             if (!m_pendingDrop.empty()) {
                 m_events->onDropFiles(m_pendingDrop, m_dropX, m_dropY);
                 m_pendingDrop.clear();

@@ -193,6 +193,11 @@ public:
     // Blocks until the compositor's next vblank when the platform has one.
     virtual void waitForVBlank() = 0;
 
+    // Starts a native interactive window move for the drag that began at the
+    // last button press. Returns true when the compositor/window manager took
+    // over the drag, so the caller must stop moving the window itself.
+    virtual bool beginWindowMove() { return false; }
+
     // Opaque native handle (HWND on Windows). Only the platform-specific
     // shell (D3D11 swap chain, OLE drag source) may use it.
     virtual void* nativeHandle() const = 0;

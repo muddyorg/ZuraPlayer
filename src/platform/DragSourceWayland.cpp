@@ -14,6 +14,7 @@
 
 #include <wayland-client.h>
 
+#include <fcntl.h>
 #include <poll.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -34,6 +35,24 @@ namespace {
 
 constexpr uint32_t kBtnLeft = 0x110;  // BTN_LEFT from linux/input-event-codes.h
 
+struct WaylandOffer {
+    wl_data_offer* offer = nullptr;
+    std::vector<std::string> mimes;
+    std::string dragMime;
+    uint32_t sourceActions = 0;
+    uint32_t action = 0;
+    bool actionReceived = false;
+};
+
+struct PendingDrop {
+    WaylandOffer* offer = nullptr;
+    int readFd = -1;
+    std::string data;
+    float x = 0.0f;
+    float y = 0.0f;
+    double deadline = 0.0;
+};
+
 struct WaylandDragState {
     wl_display* display = nullptr;
     wl_surface* surface = nullptr;
@@ -51,9 +70,51 @@ struct WaylandDragState {
     uint32_t managerVersion = 0;
 
     uint32_t pressSerial = 0;
+
+    // Incoming drag-and-drop target state. Mutter's get_data_device() drops
+    // the client's previous data device when a second one is created, so this
+    // device shadows SDL's and SDL's own Wayland drop handling never sees
+    // drags. We implement the target side here instead.
+    std::vector<WaylandOffer*> offers;
+    WaylandOffer* dragOffer = nullptr;
+    float dropX = 0.0f;
+    float dropY = 0.0f;
+    PendingDrop* pendingDrop = nullptr;
 };
 
 WaylandDragState g;
+
+void destroyOffer(WaylandOffer*& offer, bool finish, bool& changed) {
+    if (!offer) return;
+    // finish is only valid after the compositor sent a concrete action (not
+    // NONE/ASK); otherwise Mutter raises a protocol error.
+    if (finish && offer->actionReceived && offer->action != 0 &&
+        offer->offer &&
+        wl_data_offer_get_version(offer->offer) >= WL_DATA_OFFER_FINISH_SINCE_VERSION) {
+        wl_data_offer_finish(offer->offer);
+    }
+    if (offer->offer) wl_data_offer_destroy(offer->offer);
+    auto it = std::find(g.offers.begin(), g.offers.end(), offer);
+    if (it != g.offers.end()) g.offers.erase(it);
+    delete offer;
+    offer = nullptr;
+    changed = true;
+}
+
+void destroyOffer(WaylandOffer*& offer, bool finish) {
+    bool changed = false;
+    destroyOffer(offer, finish, changed);
+    if (changed && g.display) wl_display_flush(g.display);
+}
+
+void discardPendingDrop(bool finish) {
+    PendingDrop* pending = g.pendingDrop;
+    if (!pending) return;
+    g.pendingDrop = nullptr;
+    if (pending->readFd >= 0) ::close(pending->readFd);
+    destroyOffer(pending->offer, finish);
+    delete pending;
+}
 
 struct DragContext {
     wl_data_source* source = nullptr;
@@ -146,13 +207,135 @@ const wl_registry_listener kRegistryListener = {
 
 // -------------------------------------------------------------- data device ----
 
-void deviceDataOffer(void*, wl_data_device*, wl_data_offer*) {}
-void deviceEnter(void*, wl_data_device*, uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t,
-                 wl_data_offer*) {}
-void deviceLeave(void*, wl_data_device*) {}
-void deviceMotion(void*, wl_data_device*, uint32_t, wl_fixed_t, wl_fixed_t) {}
-void deviceDrop(void*, wl_data_device*) {}
-void deviceSelection(void*, wl_data_device*, wl_data_offer*) {}
+void offerMime(void* data, wl_data_offer*, const char* mimeType) {
+    auto* offer = static_cast<WaylandOffer*>(data);
+    if (offer && mimeType) offer->mimes.emplace_back(mimeType);
+}
+
+void offerSourceActions(void* data, wl_data_offer*, uint32_t actions) {
+    auto* offer = static_cast<WaylandOffer*>(data);
+    if (offer) offer->sourceActions = actions;
+}
+
+void offerAction(void* data, wl_data_offer*, uint32_t action) {
+    auto* offer = static_cast<WaylandOffer*>(data);
+    if (offer) {
+        offer->action = action;
+        offer->actionReceived = true;
+    }
+}
+
+const wl_data_offer_listener kOfferListener = {
+    offerMime,
+    offerSourceActions,
+    offerAction,
+};
+
+bool offerHasMime(const WaylandOffer& offer, const char* mime) {
+    for (const std::string& candidate : offer.mimes) {
+        if (candidate == mime) return true;
+    }
+    return false;
+}
+
+std::string chooseDragMime(const WaylandOffer& offer) {
+    // Nautilus/GTK offer text/uri-list alongside text/plain. Prefer the file
+    // list; taking the text mime yields plain paths instead of file URIs.
+    static const char* const kPreferred[] = {
+        "text/uri-list",
+        "text/plain;charset=utf-8",
+        "text/plain",
+        "UTF8_STRING",
+    };
+    for (const char* mime : kPreferred) {
+        if (offerHasMime(offer, mime)) return mime;
+    }
+    return {};
+}
+
+void deviceDataOffer(void*, wl_data_device*, wl_data_offer* id) {
+    if (!id) return;
+    auto* offer = new WaylandOffer();
+    offer->offer = id;
+    g.offers.push_back(offer);
+    wl_data_offer_set_user_data(id, offer);
+    wl_data_offer_add_listener(id, &kOfferListener, offer);
+}
+
+void deviceEnter(void*, wl_data_device*, uint32_t serial, wl_surface*, wl_fixed_t x,
+                 wl_fixed_t y, wl_data_offer* id) {
+    if (g.dragOffer) destroyOffer(g.dragOffer, false);
+    g.dropX = static_cast<float>(wl_fixed_to_double(x));
+    g.dropY = static_cast<float>(wl_fixed_to_double(y));
+    if (!id) return;
+
+    auto* offer = static_cast<WaylandOffer*>(wl_data_offer_get_user_data(id));
+    if (!offer) return;
+    offer->dragMime = chooseDragMime(*offer);
+    g.dragOffer = offer;
+
+    if (offer->dragMime.empty()) {
+        wl_data_offer_accept(id, serial, nullptr);
+        return;
+    }
+    wl_data_offer_accept(id, serial, offer->dragMime.c_str());
+    // Only offer COPY. If the source cannot copy (e.g. move-only), let the
+    // drag be cancelled rather than deleting the user's originals.
+    if (wl_data_offer_get_version(id) >= WL_DATA_OFFER_SET_ACTIONS_SINCE_VERSION &&
+        (offer->sourceActions & WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY) != 0) {
+        wl_data_offer_set_actions(id, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY,
+                                  WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
+    }
+}
+
+void deviceLeave(void*, wl_data_device*) {
+    if (g.dragOffer) destroyOffer(g.dragOffer, false);
+}
+
+void deviceMotion(void*, wl_data_device*, uint32_t, wl_fixed_t x, wl_fixed_t y) {
+    if (!g.dragOffer) return;
+    g.dropX = static_cast<float>(wl_fixed_to_double(x));
+    g.dropY = static_cast<float>(wl_fixed_to_double(y));
+}
+
+void deviceDrop(void*, wl_data_device*) {
+    WaylandOffer* offer = g.dragOffer;
+    g.dragOffer = nullptr;
+    if (!offer) return;
+    if (offer->dragMime.empty()) {
+        destroyOffer(offer, false);
+        return;
+    }
+
+    discardPendingDrop(false);
+    int fds[2];
+    if (pipe2(fds, O_CLOEXEC) != 0) {
+        destroyOffer(offer, false);
+        return;
+    }
+    // Non-blocking reads on our side; the write end handed to the source stays
+    // blocking so large URI lists cannot fail with EAGAIN.
+    const int readFlags = ::fcntl(fds[0], F_GETFL, 0);
+    if (readFlags >= 0) ::fcntl(fds[0], F_SETFL, readFlags | O_NONBLOCK);
+
+    auto* pending = new PendingDrop();
+    pending->offer = offer;
+    pending->readFd = fds[0];
+    pending->x = g.dropX;
+    pending->y = g.dropY;
+    pending->deadline = pal::monotonicSeconds() + 5.0;
+    g.pendingDrop = pending;
+
+    wl_data_offer_receive(offer->offer, offer->dragMime.c_str(), fds[1]);
+    ::close(fds[1]);
+    if (g.display) wl_display_flush(g.display);
+}
+
+void deviceSelection(void*, wl_data_device*, wl_data_offer* id) {
+    if (!id) return;
+    auto* offer = static_cast<WaylandOffer*>(wl_data_offer_get_user_data(id));
+    if (offer) destroyOffer(offer, false);
+}
 
 const wl_data_device_listener kDeviceListener = {
     deviceDataOffer,
@@ -396,7 +579,97 @@ void createDragIcon(DragIcon& icon) {
     icon.fd = fd;
 }
 
+int hexDigit(char c) {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+std::string percentDecode(const std::string& text) {
+    std::string out;
+    out.reserve(text.size());
+    for (size_t i = 0; i < text.size(); ++i) {
+        if (text[i] == '%' && i + 2 < text.size()) {
+            const int hi = hexDigit(text[i + 1]);
+            const int lo = hexDigit(text[i + 2]);
+            if (hi >= 0 && lo >= 0) {
+                out.push_back(static_cast<char>((hi << 4) | lo));
+                i += 2;
+                continue;
+            }
+        }
+        out.push_back(text[i]);
+    }
+    return out;
+}
+
+bool uriToLocalPath(const std::string& uri, std::string& path) {
+    std::string rest;
+    if (uri.compare(0, 7, "file://") == 0) {
+        rest = uri.substr(7);
+        if (!rest.empty() && rest[0] == '/') {
+            path = percentDecode(rest);
+            return true;
+        }
+        const size_t slash = rest.find('/');
+        if (slash == std::string::npos) return false;
+        const std::string host = rest.substr(0, slash);
+        if (!host.empty() && host != "localhost") {
+            char hostname[256] = {};
+            if (::gethostname(hostname, sizeof(hostname) - 1) != 0 || host != hostname) {
+                return false;
+            }
+        }
+        path = percentDecode(rest.substr(slash));
+        return !path.empty();
+    }
+    if (uri.compare(0, 5, "file:") == 0) {
+        rest = uri.substr(5);
+        if (rest.empty() || rest[0] != '/') return false;
+        path = percentDecode(rest);
+        return true;
+    }
+    return false;
+}
+
+void parseDroppedText(const std::string& data, std::vector<std::wstring>& paths) {
+    size_t start = 0;
+    while (start <= data.size()) {
+        size_t end = data.find('\n', start);
+        if (end == std::string::npos) end = data.size();
+        std::string line = data.substr(start, end - start);
+        start = end + 1;
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ' || line.back() == '\t')) {
+            line.pop_back();
+        }
+        size_t first = 0;
+        while (first < line.size() && (line[first] == ' ' || line[first] == '\t')) ++first;
+        if (first > 0) line.erase(0, first);
+        if (line.empty() || line[0] == '#') continue;
+
+        std::string local;
+        bool ok = false;
+        if (line[0] == '/') {
+            local = line;
+            ok = true;
+        } else {
+            ok = uriToLocalPath(line, local);
+        }
+        if (!ok || local.empty()) continue;
+        std::wstring wide = pal::fromUtf8(local);
+        if (!wide.empty()) paths.push_back(std::move(wide));
+    }
+}
+
 void destroyState() {
+    discardPendingDrop(false);
+    if (g.dragOffer) destroyOffer(g.dragOffer, false);
+    for (WaylandOffer* offer : g.offers) {
+        if (offer->offer) wl_data_offer_destroy(offer->offer);
+        delete offer;
+    }
+    g.offers.clear();
     if (g.device) {
         wl_data_device_destroy(g.device);
         g.device = nullptr;
@@ -433,6 +706,8 @@ void destroyState() {
     g.pointerCapable = false;
     g.managerVersion = 0;
     g.pressSerial = 0;
+    g.dropX = 0.0f;
+    g.dropY = 0.0f;
 }
 
 }  // namespace
@@ -475,6 +750,78 @@ bool waylandDragInit(void* wlDisplay, void* wlSurface) {
 }
 
 void waylandDragShutdown() { destroyState(); }
+
+bool waylandDndActive() {
+    return g.dragOffer != nullptr || g.pendingDrop != nullptr;
+}
+
+bool waylandPollDrop(std::vector<std::wstring>& files, float& x, float& y) {
+    PendingDrop* pending = g.pendingDrop;
+    if (!pending) return false;
+
+    bool eof = false;
+    bool failed = false;
+    char buffer[8192];
+    while (!eof && !failed) {
+        const ssize_t n = ::read(pending->readFd, buffer, sizeof(buffer));
+        if (n > 0) {
+            constexpr size_t kMaxDropBytes = 4u * 1024u * 1024u;
+            if (pending->data.size() < kMaxDropBytes) {
+                const size_t room = kMaxDropBytes - pending->data.size();
+                pending->data.append(buffer, std::min(size_t(n), room));
+            }
+            continue;
+        }
+        if (n == 0) {
+            eof = true;
+        } else if (errno == EINTR) {
+            continue;
+        } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+            break;
+        } else {
+            failed = true;
+        }
+    }
+
+    const bool timedOut =
+        !eof && !failed && pal::monotonicSeconds() > pending->deadline;
+    if (!eof && !failed && !timedOut) return false;
+
+    bool delivered = false;
+    if (eof && !failed) {
+        std::vector<std::wstring> parsed;
+        parseDroppedText(pending->data, parsed);
+        if (!parsed.empty()) {
+            files = std::move(parsed);
+            x = pending->x;
+            y = pending->y;
+            delivered = true;
+        }
+    }
+
+    g.pendingDrop = nullptr;
+    if (pending->readFd >= 0) ::close(pending->readFd);
+    bool changed = false;
+    destroyOffer(pending->offer, eof && !failed, changed);
+    delete pending;
+    if (changed && g.display) wl_display_flush(g.display);
+    return delivered;
+}
+
+bool waylandBeginWindowMove(void* xdgToplevel) {
+    if (!g.display || !xdgToplevel || !g.seat || g.pressSerial == 0) return false;
+
+    // xdg_toplevel.move is request opcode 5 in the stable xdg-shell protocol.
+    // Calling it through wl_proxy_marshal_flags avoids pulling in generated
+    // xdg-shell headers just for this one request.
+    constexpr uint32_t kXdgToplevelMove = 5;
+    auto* proxy = static_cast<wl_proxy*>(xdgToplevel);
+    wl_proxy_marshal_flags(proxy, kXdgToplevelMove, nullptr,
+                           wl_proxy_get_version(proxy), 0, g.seat, g.pressSerial);
+    g.pressSerial = 0;
+    wl_display_flush(g.display);
+    return true;
+}
 
 bool startFileDragWayland(const std::vector<std::wstring>& paths) {
     if (paths.empty() || !g.display || !g.manager || !g.device || !g.surface) return false;
@@ -546,7 +893,11 @@ namespace platform {
 bool waylandDragInit(void*, void*) { return false; }
 void waylandDragShutdown() {}
 
+bool waylandDndActive() { return false; }
+bool waylandPollDrop(std::vector<std::wstring>&, float&, float&) { return false; }
+
 bool startFileDragWayland(const std::vector<std::wstring>&) { return false; }
+bool waylandBeginWindowMove(void*) { return false; }
 
 }  // namespace platform
 

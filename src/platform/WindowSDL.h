@@ -25,6 +25,7 @@ public:
     void requestQuit() override;
     void waitForVBlank() override;
     void* nativeHandle() const override;
+    bool beginWindowMove() override;
     bool beginDrag(const std::vector<std::wstring>& paths) override;
     void* toolkitHandle() const override;
 
@@ -92,6 +93,9 @@ private:
     std::vector<std::wstring> m_pendingDrop;
     int m_dropX = 0;
     int m_dropY = 0;
+    // True when our Wayland data device handles incoming drops (SDL's own
+    // Wayland data device is shadowed by it in Mutter).
+    bool m_waylandDnd = false;
 
     double m_frameInterval = 1.0 / 60.0;
     double m_nextFrame = 0.0;

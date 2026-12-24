@@ -17,4 +17,17 @@ void waylandDragShutdown();
 
 bool startFileDragWayland(const std::vector<std::wstring>& paths);
 
+// Starts a compositor-driven interactive move using the pending pointer press
+// serial. xdgToplevel is struct xdg_toplevel* exposed by SDL's window
+// properties. Returns false without a pending left-button press serial.
+bool waylandBeginWindowMove(void* xdgToplevel);
+
+// Incoming file drops. waylandDndActive() reports whether this data device is
+// currently handling a drag over the window (Mutter routes drags to the last
+// wl_data_device created by a client, so SDL's own drop path does not see
+// them). waylandPollDrop() returns true once a drop's URI/text payload has
+// been read; coordinates are surface-local logical points.
+bool waylandDndActive();
+bool waylandPollDrop(std::vector<std::wstring>& files, float& x, float& y);
+
 }  // namespace platform
