@@ -226,7 +226,9 @@ public:
     virtual int monitorIndexForWindow() const = 0;
 
     // ---------------------------------------------------------------- state --
-    virtual void setAlwaysOnTop(bool enabled) = 0;
+    // Returns false when the current desktop/compositor cannot keep a normal
+    // window above others (e.g. Wayland's xdg-shell has no such request).
+    virtual bool setAlwaysOnTop(bool enabled) = 0;
     virtual bool isMaximized() const = 0;
     virtual bool isMinimized() const = 0;
     virtual void toggleMaximize() = 0;

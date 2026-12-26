@@ -167,6 +167,8 @@ void Config::load() {
             showControlBar = value != "0";
         } else if (key == "show_title") {
             showTitleBar = value != "0";
+        } else if (key == "always_on_top") {
+            alwaysOnTop = value != "0";
         } else if (key == "accent") {
             accent = std::clamp(std::atoi(value.c_str()), 0, 7);
         } else if (key == "hwdec") {
@@ -210,6 +212,7 @@ void Config::save() {
     output << "dock_width=" << dockWidth << "\n";
     output << "show_controls=" << (showControlBar ? 1 : 0) << "\n";
     output << "show_title=" << (showTitleBar ? 1 : 0) << "\n";
+    output << "always_on_top=" << (alwaysOnTop ? 1 : 0) << "\n";
     output << "accent=" << accent << "\n";
     output << "hwdec=" << hardwareDecoding << "\n";
     output << "language=" << toUtf8(language) << "\n";
@@ -269,6 +272,7 @@ void Config::resetDefaults() {
     dockWidth = 320;
     showControlBar = true;
     showTitleBar = true;
+    alwaysOnTop = false;
     accent = 0;
     hardwareDecoding = 0;
     language = L"auto";

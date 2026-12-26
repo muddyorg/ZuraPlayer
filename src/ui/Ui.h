@@ -39,6 +39,7 @@ enum class SettingsAction {
     Border,
     Resume,
     Hdr,
+    AlwaysOnTop,
     Association,
     // Playback column: each row cycles through its choices.
     Decoder,
@@ -229,6 +230,7 @@ struct UiState {
     bool resumeEnabled = true;
     bool hdrEnabled = false;
     bool hdrAvailable = false;
+    bool alwaysOnTop = false;
     bool associationRegistered = false;
     // Playback column values, shown as cycling pills in the settings card.
     int decoderMode = 0;
@@ -403,6 +405,7 @@ private:
     gfx::Rect m_settingsBorder{};
     gfx::Rect m_settingsResume{};
     gfx::Rect m_settingsHdr{};
+    gfx::Rect m_settingsAlwaysOnTop{};
     gfx::Rect m_settingsAssociation{};
     gfx::Rect m_settingsDecoder{};
     gfx::Rect m_settingsAudioDevice{};

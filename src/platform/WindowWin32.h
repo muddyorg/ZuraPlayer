@@ -36,7 +36,7 @@ public:
     std::vector<MonitorInfo> monitors() const override;
     int monitorIndexForWindow() const override;
 
-    void setAlwaysOnTop(bool enabled) override;
+    bool setAlwaysOnTop(bool enabled) override;
     bool isMaximized() const override;
     bool isMinimized() const override;
     void toggleMaximize() override;
@@ -69,6 +69,7 @@ private:
     int m_minHeight = 0;
 
     bool m_fullscreen = false;
+    bool m_alwaysOnTop = false;
     RECT m_savedRect{};
     LONG_PTR m_savedStyle = 0;
 };

@@ -40,7 +40,7 @@ public:
     std::vector<MonitorInfo> monitors() const override;
     int monitorIndexForWindow() const override;
 
-    void setAlwaysOnTop(bool enabled) override;
+    bool setAlwaysOnTop(bool enabled) override;
     bool isMaximized() const override;
     bool isMinimized() const override;
     void toggleMaximize() override;

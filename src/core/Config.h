@@ -43,6 +43,7 @@ public:
     int dockWidth = 320;
     bool showControlBar = true;
     bool showTitleBar = true;
+    bool alwaysOnTop = false;
     int accent = 0;
     // 0 = auto (hardware first), 1 = force D3D11VA, 2 = software.
     int hardwareDecoding = 0;

@@ -92,6 +92,12 @@ bool App::init(const std::vector<std::wstring>& initialFiles) {
 
     m_ui.init(*m_renderer->painter());
     m_config.load();
+    m_alwaysOnTop = m_config.alwaysOnTop;
+    if (m_alwaysOnTop && !m_window->setAlwaysOnTop(true)) {
+        // The compositor cannot keep normal windows above others (Wayland).
+        m_alwaysOnTop = false;
+        m_config.alwaysOnTop = false;
+    }
     // Resolve the UI language before any text is created.
     if (!isValidLanguageTag(m_config.language)) m_config.language = L"auto";
     setLanguageByTag(m_config.language);
@@ -371,6 +377,7 @@ void App::updateFrame(float dt) {
     m_state.resumeEnabled = m_config.resumeEnabled;
     m_state.hdrAvailable = m_renderer->hdrAvailable();
     m_state.hdrEnabled = m_renderer->hdrEnabled();
+    m_state.alwaysOnTop = m_alwaysOnTop;
     m_state.associationRegistered = m_config.associationRegistered;
     m_state.settingsHover =
         m_settingsOpen ? m_ui.settingsHit(m_mouseDip.x, m_mouseDip.y) : SettingsAction::None;
@@ -1758,6 +1765,8 @@ void App::resetAllSettings() {
     m_audioDeviceLabel.clear();
     m_loopPlaylist = false;
     m_shuffle = false;
+    m_alwaysOnTop = false;
+    m_window->setAlwaysOnTop(false);
     m_subtitleDelay = 0.0;
     m_audioDelay = 0.0;
     applyPlayerSettings();
@@ -2423,8 +2432,14 @@ void App::cycleRotation() {
 }
 
 void App::toggleAlwaysOnTop() {
-    m_alwaysOnTop = !m_alwaysOnTop;
-    m_window->setAlwaysOnTop(m_alwaysOnTop);
+    const bool next = !m_alwaysOnTop;
+    if (!m_window->setAlwaysOnTop(next)) {
+        showToast(tr(Str::AlwaysOnTopUnsupported));
+        return;
+    }
+    m_alwaysOnTop = next;
+    m_config.alwaysOnTop = m_alwaysOnTop;
+    m_config.save();
     showToast(m_alwaysOnTop ? tr(Str::AlwaysOnTopOn) : tr(Str::AlwaysOnTopOff));
 }
 
@@ -3332,6 +3347,9 @@ void App::handleSettingsAction(SettingsAction action) {
             m_config.save();
             break;
         }
+        case SettingsAction::AlwaysOnTop:
+            toggleAlwaysOnTop();
+            break;
         case SettingsAction::Association: {
             if (m_config.associationRegistered) {
                 pal::unregisterFileAssociations();

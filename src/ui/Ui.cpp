@@ -189,6 +189,10 @@ void Ui::layout(const UiState& s, gfx::Rect bounds) {
     m_settingsSubtitleTrack = ui::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
     playY += rowHeight;
     m_settingsChannel = ui::RectF(rightLeft, playY + 8.0f, rightRight, playY + 44.0f);
+    playY += rowHeight;
+    // Window section below the playback pills.
+    m_settingsAlwaysOnTop = ui::RectF(rightRight - 56.0f, playY + 34.0f, rightRight,
+                                      playY + 62.0f);
 
     m_settingsClose = ui::RectF(m_settingsRect.right - 52.0f, m_settingsRect.top + 16.0f,
                                   m_settingsRect.right - 16.0f, m_settingsRect.top + 52.0f);
@@ -291,6 +295,7 @@ bool UiState::equalsForRedraw(const UiState& o, bool backdropAnimated) const {
     ZURA_SAME(resumeEnabled);
     ZURA_SAME(hdrEnabled);
     ZURA_SAME(hdrAvailable);
+    ZURA_SAME(alwaysOnTop);
     ZURA_SAME(associationRegistered);
     ZURA_SAME(decoderMode);
     ZURA_SAME(audioDeviceLabel);
@@ -704,6 +709,17 @@ void Ui::drawSettings(gfx::Painter& p, const UiState& s) {
     rightLabel(tr(Str::Menu_Channel), m_settingsChannel);
     pill(m_settingsChannel, kChannelNames[std::clamp(s.channelMode, 0, 2)],
          SettingsAction::Channel);
+
+    // Window section: always-on-top lives on the right so the left column
+    // keeps fitting inside the card at the minimum window height.
+    std::unique_ptr<gfx::Brush> windowSection;
+    windowSection = m_painter->createSolidBrush(theme::rgb(theme::textDim, 0.85f * a));
+    m_painter->drawText(tr(Str::Menu_Window), *m_fmtSmall,
+                        ui::RectF(cardCenterX + 16.0f, m_settingsAlwaysOnTop.top - 30.0f,
+                                  rightLeft - 12.0f, m_settingsAlwaysOnTop.top - 6.0f),
+                        *windowSection, true);
+    rightLabel(tr(Str::Window_AlwaysOnTop), m_settingsAlwaysOnTop);
+    toggle(m_settingsAlwaysOnTop, s.alwaysOnTop, SettingsAction::AlwaysOnTop);
 }
 
 void Ui::drawPlaylist(gfx::Painter& p, const UiState& s) {
@@ -1188,6 +1204,7 @@ SettingsAction Ui::settingsHit(float x, float y) const {
     if (inside(m_settingsBorder, x, y)) return SettingsAction::Border;
     if (inside(m_settingsResume, x, y)) return SettingsAction::Resume;
     if (inside(m_settingsHdr, x, y)) return SettingsAction::Hdr;
+    if (inside(m_settingsAlwaysOnTop, x, y)) return SettingsAction::AlwaysOnTop;
     if (inside(m_settingsAssociation, x, y)) return SettingsAction::Association;
     if (inside(m_settingsDecoder, x, y)) return SettingsAction::Decoder;
     if (inside(m_settingsAudioDevice, x, y)) return SettingsAction::AudioDevice;

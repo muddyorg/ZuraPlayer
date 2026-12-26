@@ -300,10 +300,11 @@ int WindowWin32::monitorIndexForWindow() const {
     return 0;
 }
 
-void WindowWin32::setAlwaysOnTop(bool enabled) {
-    if (!m_hwnd) return;
-    SetWindowPos(m_hwnd, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
-                 SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+bool WindowWin32::setAlwaysOnTop(bool enabled) {
+    m_alwaysOnTop = enabled;
+    if (!m_hwnd) return true;
+    return SetWindowPos(m_hwnd, enabled ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE) != FALSE;
 }
 
 bool WindowWin32::isMaximized() const { return m_hwnd ? IsZoomed(m_hwnd) != FALSE : false; }
@@ -333,7 +334,8 @@ void WindowWin32::enterFullscreen() {
     GetMonitorInfoW(MonitorFromWindow(m_hwnd, MONITOR_DEFAULTTONEAREST), &info);
 
     SetWindowLongPtrW(m_hwnd, GWL_STYLE, WS_POPUP | WS_VISIBLE);
-    SetWindowPos(m_hwnd, HWND_TOP, info.rcMonitor.left, info.rcMonitor.top,
+    SetWindowPos(m_hwnd, m_alwaysOnTop ? HWND_TOPMOST : HWND_TOP,
+                 info.rcMonitor.left, info.rcMonitor.top,
                  info.rcMonitor.right - info.rcMonitor.left,
                  info.rcMonitor.bottom - info.rcMonitor.top,
                  SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
@@ -348,6 +350,10 @@ void WindowWin32::leaveFullscreen() {
                  m_savedRect.bottom - m_savedRect.top,
                  SWP_FRAMECHANGED | SWP_NOZORDER | SWP_NOOWNERZORDER);
     m_fullscreen = false;
+    if (m_alwaysOnTop) {
+        SetWindowPos(m_hwnd, HWND_TOPMOST, 0, 0, 0, 0,
+                     SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 void WindowWin32::setTitle(const std::wstring& title) {

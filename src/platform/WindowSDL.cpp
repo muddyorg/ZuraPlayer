@@ -11,6 +11,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstring>
 
 #include "platform/Pal.h"
 
@@ -446,8 +447,18 @@ int WindowSdl::monitorIndexForWindow() const {
 
 // ----------------------------------------------------------------- state ---
 
-void WindowSdl::setAlwaysOnTop(bool enabled) {
-    if (m_window) SDL_SetWindowAlwaysOnTop(m_window, enabled);
+bool WindowSdl::setAlwaysOnTop(bool enabled) {
+    if (!m_window) return false;
+    if (!enabled) {
+        SDL_SetWindowAlwaysOnTop(m_window, false);
+        return true;
+    }
+    // SDL3 implements this on X11 (_NET_WM_STATE_ABOVE) and Windows, but
+    // xdg-shell has no client request for keeping a normal window above
+    // others, so the Wayland backend silently ignores the flag.
+    const char* const driver = SDL_GetCurrentVideoDriver();
+    if (driver && std::strcmp(driver, "wayland") == 0) return false;
+    return SDL_SetWindowAlwaysOnTop(m_window, true);
 }
 
 bool WindowSdl::isMaximized() const {
