@@ -54,6 +54,7 @@ public:
     PlayerSnapshot snapshot() const override;
     VideoFrame videoFrame() override;
 
+    std::vector<ChapterInfo> chapters() const override;
     std::vector<TrackInfo> audioTracks() const override;
     std::vector<TrackInfo> subtitleTracks() const override;
     void selectAudioTrack(int id) override;
@@ -125,6 +126,7 @@ private:
 
     std::vector<TrackInfo> m_audioTracks;
     std::vector<TrackInfo> m_subtitleTracks;
+    std::vector<ChapterInfo> m_chapters;
 
     bool m_flipH = false;
     bool m_flipV = false;

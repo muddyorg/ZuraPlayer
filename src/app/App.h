@@ -69,6 +69,9 @@ private:
     void cycleSubtitle();
     void toggleSubtitles();
     void seekRelative(double delta);
+    int chapterIndexAt(double seconds) const;
+    std::wstring chapterTitle(int index) const;
+    void jumpToChapter(int index);
     void resumeOrPlay();
     void stopPlayback();
     // Pushes playback state/metadata to the desktop media session (MPRIS).
@@ -218,6 +221,8 @@ private:
 
     Config m_config;
     std::wstring m_currentPath;
+    std::vector<ChapterInfo> m_chapters;
+    int m_lastChapterIndex = -1;
     double m_lastResumeSave = 0.0;
 
     MediaProbe m_mediaProbe;

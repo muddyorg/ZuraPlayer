@@ -243,7 +243,10 @@ bool UiState::equalsForRedraw(const UiState& o, bool backdropAnimated) const {
     ZURA_SAME(playing);
     const bool barVisible = showControlBar && controlsAlpha > 0.01f;
     const bool otherBarVisible = o.showControlBar && o.controlsAlpha > 0.01f;
-    if (barVisible || otherBarVisible) ZURA_SAME(position);
+    if (barVisible || otherBarVisible) {
+        ZURA_SAME(position);
+        ZURA_SAME(chapters);
+    }
     ZURA_SAME(duration);
     ZURA_SAME(volume);
     ZURA_SAME(muted);
@@ -976,6 +979,26 @@ void Ui::drawBar(gfx::Painter& p, const UiState& s) {
             m_painter->fillRoundedRectangle(
                 ui::RoundedRect(ui::RectF(x0, timelineY - r, px, timelineY + r), r, r),
                 *progress);
+        }
+
+        // Chapter boundaries: small tick marks on the timeline.
+        if (!s.chapters.empty() && s.duration > 0.001) {
+            std::unique_ptr<gfx::Brush> tick;
+            tick = m_painter->createSolidBrush(theme::rgb(0xFFFFFF, 0.58f * a));
+            const float tickHalf = 4.0f + 1.5f * s.hoverBar;
+            for (const auto& chapter : s.chapters) {
+                if (chapter.time <= 0.001) continue;
+                const float chapterRatio =
+                    float(std::clamp(chapter.time / s.duration, 0.0, 1.0));
+                if (chapterRatio <= 0.002f || chapterRatio >= 0.998f) continue;
+                const float cx = x0 + span * chapterRatio;
+                m_painter->fillRoundedRectangle(
+                    ui::RoundedRect(
+                        ui::RectF(cx - 1.0f, timelineY - tickHalf, cx + 1.0f,
+                                  timelineY + tickHalf),
+                        1.0f, 1.0f),
+                    *tick);
+            }
         }
 
         const float knob = std::max(s.hoverBar, s.dragging ? 1.0f : 0.0f);

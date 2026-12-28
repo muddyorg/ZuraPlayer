@@ -53,6 +53,19 @@ std::wstring formatDuration(double seconds) {
     return buffer;
 }
 
+std::wstring formatChapterTime(double seconds) {
+    if (!(seconds > 0.0)) seconds = 0.0;
+    const int total = int(seconds + 0.5);
+    wchar_t buffer[32]{};
+    if (total >= 3600) {
+        swprintf(buffer, 32, L"%d:%02d:%02d", total / 3600, (total % 3600) / 60,
+                 total % 60);
+    } else {
+        swprintf(buffer, 32, L"%02d:%02d", total / 60, total % 60);
+    }
+    return buffer;
+}
+
 // One entry per display used to live here; monitor enumeration now belongs to
 // platform::IWindow::monitors().
 
@@ -324,6 +337,20 @@ void App::updateFrame(float dt) {
         if (!snap.title.empty()) {
             m_state.title = snap.title;
         }
+
+        // Chapters arrive asynchronously through mpv's property observer.
+        m_chapters = m_player->chapters();
+        m_state.chapters.clear();
+        m_state.chapters.reserve(m_chapters.size());
+        for (int i = 0; i < int(m_chapters.size()); ++i) {
+            m_state.chapters.push_back({m_chapters[size_t(i)].time, chapterTitle(i)});
+        }
+        const int chapter = chapterIndexAt(m_state.position);
+        if (chapter >= 0 && chapter != m_lastChapterIndex && m_lastChapterIndex >= 0 &&
+            m_drag != Drag::Timeline) {
+            showToast(chapterTitle(chapter));
+        }
+        m_lastChapterIndex = chapter;
 
         // Cache per-file metadata for the playlist rows. When playback ends the
         // position is the full duration, so the row keeps showing 100% even
@@ -1068,6 +1095,38 @@ void App::seekRelative(double delta) {
     m_state.position = target;
 }
 
+int App::chapterIndexAt(double seconds) const {
+    int result = -1;
+    for (int i = 0; i < int(m_chapters.size()); ++i) {
+        if (m_chapters[size_t(i)].time <= seconds + 0.001) {
+            result = i;
+        } else {
+            break;
+        }
+    }
+    return result;
+}
+
+std::wstring App::chapterTitle(int index) const {
+    if (index < 0 || index >= int(m_chapters.size())) return {};
+    const std::wstring& title = m_chapters[size_t(index)].title;
+    if (!title.empty()) return title;
+    wchar_t buffer[64]{};
+    swprintf(buffer, 64, tr(Str::Format_Chapter), index + 1);
+    return buffer;
+}
+
+void App::jumpToChapter(int index) {
+    if (!m_player || index < 0 || index >= int(m_chapters.size())) return;
+
+    double target = std::max(0.0, m_chapters[size_t(index)].time);
+    if (m_state.duration > 0.0) target = std::min(target, m_state.duration);
+    m_player->seek(target);
+    m_state.position = target;
+    m_lastChapterIndex = index;
+    showToast(chapterTitle(index));
+}
+
 void App::resumeOrPlay() {
     if (!m_player) return;
 
@@ -1098,6 +1157,9 @@ void App::stopPlayback() {
     m_state.duration = 0.0;
     m_state.decoder.clear();
     m_state.title.clear();
+    m_state.chapters.clear();
+    m_chapters.clear();
+    m_lastChapterIndex = -1;
     m_idle = 0.0f;
 }
 
@@ -1898,6 +1960,19 @@ void App::buildContextMenu(float x, float y) {
     playItems.push_back(leaf(tr(Str::Menu_StepFrame), ContextAction::StepFrame, hasMedia, false, -1,
                              true, L"."));
 
+    std::vector<ContextMenuItem> chapterItems;
+    if (m_chapters.empty()) {
+        chapterItems.push_back(leaf(tr(Str::EmptyPlaceholder), ContextAction::None, false));
+    } else {
+        const int currentChapter = chapterIndexAt(m_state.position);
+        for (int i = 0; i < int(m_chapters.size()); ++i) {
+            chapterItems.push_back(
+                leaf(chapterTitle(i), ContextAction::SelectChapter, hasMedia, i == currentChapter,
+                     i, false, formatChapterTime(m_chapters[size_t(i)].time)));
+        }
+    }
+    playItems.push_back(node(tr(Str::Menu_Chapters), std::move(chapterItems), true));
+
     std::vector<ContextMenuItem> speedItems;
     static const double kSpeeds[] = {0.5, 0.75, 1.0, 1.25, 1.5, 2.0};
     const wchar_t* const kSpeedLabels[] = {L"0.50x", L"0.75x", L"1.00x",
@@ -2273,6 +2348,9 @@ void App::executeContextItem(const ContextMenuItem& item) {
                 m_state.position = m_state.duration;
             }
             break;
+        case ContextAction::SelectChapter:
+            jumpToChapter(item.id);
+            break;
         case ContextAction::SetSubtitleDelay:
             setSubtitleDelaySeconds(double(item.id) / 1000.0);
             break;
@@ -2533,10 +2611,21 @@ void App::tooltipFor(Hit hit, std::wstring& label, std::wstring& shortcut) const
             label = tr(Str::Abort);
             shortcut = L"X";
             break;
-        case Hit::Timeline:
+        case Hit::Timeline: {
+            if (m_state.duration > 0.001 && !m_chapters.empty()) {
+                const double seconds =
+                    double(m_ui.timelineRatio(m_mouseDip.x)) * m_state.duration;
+                const int chapter = chapterIndexAt(seconds);
+                if (chapter >= 0) {
+                    label = chapterTitle(chapter);
+                    shortcut = formatChapterTime(m_chapters[size_t(chapter)].time);
+                    break;
+                }
+            }
             label = tr(Str::Hint_Seek);
             shortcut = L"← / →";
             break;
+        }
         case Hit::Volume:
             label = tr(Str::Volume);
             shortcut = L"↑ / ↓";
@@ -3133,6 +3222,9 @@ void App::openMedia(const std::wstring& path) {
     m_player->setHardwareDecoding(HwDecMode(std::clamp(m_hwdecIndex, 0, 2)));
     if (!m_player->openAt(path, start)) return;
     m_currentPath = path;
+    m_chapters.clear();
+    m_lastChapterIndex = -1;
+    m_state.chapters.clear();
     pushRecent(path);
     m_config.save();
     const PlayerSnapshot snap = m_player->snapshot();

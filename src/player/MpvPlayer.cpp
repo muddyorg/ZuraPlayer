@@ -142,6 +142,38 @@ void parseTracks(const mpv_node& root, std::vector<TrackInfo>& audio,
     }
 }
 
+void parseChapters(const mpv_node& root, std::vector<ChapterInfo>& chapters) {
+    chapters.clear();
+
+    if (root.format != MPV_FORMAT_NODE_ARRAY || !root.u.list) return;
+
+    const mpv_node_list* list = root.u.list;
+    for (int i = 0; i < list->num; ++i) {
+        const mpv_node& item = list->values[i];
+        if (item.format != MPV_FORMAT_NODE_MAP || !item.u.list) continue;
+
+        ChapterInfo info;
+        const mpv_node_list* map = item.u.list;
+        for (int j = 0; j < map->num; ++j) {
+            const char* key = map->keys ? map->keys[j] : nullptr;
+            const mpv_node& value = map->values[j];
+            if (!key) continue;
+
+            if (std::strcmp(key, "time") == 0 && value.format == MPV_FORMAT_DOUBLE) {
+                info.time = value.u.double_;
+            } else if (std::strcmp(key, "title") == 0 && value.format == MPV_FORMAT_STRING) {
+                info.title = fromUtf8(value.u.string);
+            }
+        }
+        chapters.push_back(std::move(info));
+    }
+
+    std::stable_sort(chapters.begin(), chapters.end(),
+                     [](const ChapterInfo& a, const ChapterInfo& b) {
+                         return a.time < b.time;
+                     });
+}
+
 }  // namespace
 
 struct MpvPlayer::Api {
@@ -506,6 +538,7 @@ bool MpvPlayer::initialize(void* videoDevice, std::wstring* error) {
 
     if (m_api->observe_property) {
         m_api->observe_property(m_mpv, 1, "track-list", MPV_FORMAT_NODE);
+        m_api->observe_property(m_mpv, 2, "chapter-list", MPV_FORMAT_NODE);
     }
 
     const bool canRender = m_api->render_create && m_api->render_update &&
@@ -564,6 +597,7 @@ bool MpvPlayer::open(const std::wstring& path) {
 
     m_pendingSeek = -1.0;
     m_stopped = false;
+    m_chapters.clear();
     m_snap = {};
     m_snap.state = PlayState::Opening;
     m_snap.duration = 0.0;
@@ -616,6 +650,7 @@ void MpvPlayer::stop() {
     m_snap.state = PlayState::Idle;
 
     m_pendingSeek = -1.0;
+    m_chapters.clear();
 #ifdef _WIN32
     m_texture.Reset();
     m_textureWidth = 0;
@@ -667,6 +702,13 @@ void MpvPlayer::tick() {
                 property->format == MPV_FORMAT_NODE && property->data) {
                 parseTracks(*static_cast<mpv_node*>(property->data), m_audioTracks,
                             m_subtitleTracks);
+            } else if (property->name &&
+                       std::strcmp(property->name, "chapter-list") == 0) {
+                if (property->format == MPV_FORMAT_NODE && property->data) {
+                    parseChapters(*static_cast<mpv_node*>(property->data), m_chapters);
+                } else {
+                    m_chapters.clear();
+                }
             }
         }
     }
@@ -917,6 +959,10 @@ VideoFrame MpvPlayer::videoFrame() {
     }
     return VideoFrame{m_frameBuffer.data(), m_frameWidth, m_frameHeight, m_frameWidth * 4, true,
                       nullptr};
+}
+
+std::vector<ChapterInfo> MpvPlayer::chapters() const {
+    return m_chapters;
 }
 
 std::vector<TrackInfo> MpvPlayer::audioTracks() const {

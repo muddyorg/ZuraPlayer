@@ -41,6 +41,11 @@ struct TrackInfo {
     bool external = false;
 };
 
+struct ChapterInfo {
+    double time = 0.0;  // seconds from the start of the file
+    std::wstring title;
+};
+
 struct SubtitleStyle {
     int fontSize = 44;
     bool background = true;
@@ -116,6 +121,9 @@ public:
     // Latest decoded frame, or an empty frame when there is nothing new.
     // Backends without video support return an empty frame.
     virtual VideoFrame videoFrame() { return {}; }
+
+    // Chapters embedded in the current file, ordered by start time.
+    virtual std::vector<ChapterInfo> chapters() const { return {}; }
 
     // Tracks / subtitles.
     virtual std::vector<TrackInfo> audioTracks() const { return {}; }

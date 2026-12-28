@@ -111,6 +111,8 @@ enum class ContextAction {
     SeekForward,
     SeekStart,
     SeekEnd,
+    // Chapters: id is the index into the backend's chapter list.
+    SelectChapter,
     // Subtitles: delay-style actions use id = milliseconds.
     SetSubtitleDelay,
     SubtitleFontSize,
@@ -173,11 +175,21 @@ struct ContextMenuItem {
     [[nodiscard]] bool hasChildren() const { return !children.empty(); }
 };
 
+struct UiChapter {
+    double time = 0.0;
+    std::wstring title;
+
+    bool operator==(const UiChapter& other) const = default;
+};
+
 struct UiState {
     bool hasMedia = false;
     bool playing = false;
     double position = 0.0;
     double duration = 0.0;
+    // Chapter start markers drawn on the timeline; titles are used by the
+    // menu/tooltip code in App, not rasterized by Ui.
+    std::vector<UiChapter> chapters;
     double volume = 100.0;
     bool muted = false;
     double speed = 1.0;
